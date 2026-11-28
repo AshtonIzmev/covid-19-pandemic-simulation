@@ -172,8 +172,11 @@ def sweep_values(config: SimulationConfig, path: str, values: Sequence[float]) -
         current = getattr(current, part)
     if isinstance(current, tuple) or dataclasses.is_dataclass(current):
         raise ConfigError(f"{path!r} is not a numeric field; sweep a scalar such as 'rates.house'")
-    cast: Any = int if isinstance(current, int) and not isinstance(current, bool) else float
-    return [(float(v), with_overrides(config, {path: cast(v)})) for v in values]
+    if isinstance(current, int) and not isinstance(current, bool):
+        if any(float(v) != int(v) for v in values):
+            raise ConfigError(f"{path!r} takes whole numbers, got {list(values)}")
+        return [(float(v), with_overrides(config, {path: int(v)})) for v in values]
+    return [(float(v), with_overrides(config, {path: float(v)})) for v in values]
 
 
 def run_scenario(

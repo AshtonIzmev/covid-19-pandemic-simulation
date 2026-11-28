@@ -83,7 +83,7 @@ def test_sweep_rejects_unknown_or_structured_fields(caplog):
 
 
 def test_calibrate_command(capsys):
-    argv = ["calibrate", "-s", "-1", "--individuals", "2000", "--days", "40", "--initial-infections", "10", "-n", "3"]
+    argv = ["calibrate", "-s", "-1", "--individuals", "2000", "--days", "90", "--initial-infections", "10", "-n", "3"]
     assert main([*argv, "--target", "2"]) == 0
     out = capsys.readouterr().out
     assert "transmission factor" in out
@@ -219,3 +219,14 @@ def test_module_entry_point_runs():
     )
     assert completed.returncode == 0
     assert completed.stdout.startswith("pandemic-sim ")
+
+
+def test_sweeping_rates_of_a_scenario_that_sets_them_is_refused(caplog):
+    argv = ["sweep", *SMALL, "-s", "7", "-p", "false", "--param", "rates.house", "--values", "0.1", "0.9"]
+    assert main(argv) == 2
+    assert "would have no effect" in caplog.text
+
+
+def test_whole_number_fields_reject_fractions(caplog):
+    assert main(["sweep", *SMALL, "--param", "population.n_individuals", "--values", "300.5"]) == 2
+    assert "whole numbers" in caplog.text

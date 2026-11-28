@@ -53,7 +53,7 @@ class TestValidation:
         with pytest.raises(dataclasses.FrozenInstanceError):
             ContactRates().house = 0.1  # type: ignore[misc]
 
-    def test_available_beds_scale_with_population(self):
+    def test_icu_beds_scale_with_population(self):
         config = SimulationConfig(population=PopulationConfig(n_individuals=20_000), icu_beds_per_1k=0.5)
         assert config.icu_beds == pytest.approx(10.0)
 
@@ -143,3 +143,14 @@ class TestParsing:
         path.write_text("[disease]\nlatent_days = [2, 4, 6]\n", encoding="utf-8")
         with pytest.raises(ConfigError, match=r"disease\.latent_days"):
             load_overrides(path)
+
+
+def test_booleans_are_not_probabilities():
+    # Regression: --set rates.house=true used to be accepted as probability 1.
+    with pytest.raises(ConfigError, match="house"):
+        ContactRates(house=True)
+
+
+def test_onset_needs_at_least_one_day():
+    with pytest.raises(ConfigError, match="at least one day"):
+        DiseaseConfig(latent_days=(0, 1), presymptomatic_days=(0, 1))

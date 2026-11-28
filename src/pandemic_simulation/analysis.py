@@ -43,15 +43,28 @@ def cohort_reproduction(day: IntArray, offspring: IntArray, n_days: int, censor:
 
 
 def initial_reproduction(day: IntArray, offspring: IntArray, n_individuals: int, n_days: int, censor: int) -> float:
-    """Mean offspring of the episodes of the initial phase of the epidemic (NaN if unobservable)."""
-    in_phase = np.arange(day.size) < max(1, int(INITIAL_PHASE * n_individuals))
-    observable = in_phase & (day < n_days - censor)
-    return float(offspring[observable].mean()) if observable.any() else float("nan")
+    """Mean offspring of the episodes of the initial phase of the epidemic.
+
+    NaN when the phase is not fully observed: if the run ends before the
+    episodes of the initial phase have stopped transmitting, keeping only the
+    early ones would bias the estimate towards the seeds' larger offspring.
+    """
+    size = max(1, int(INITIAL_PHASE * n_individuals))
+    phase = day[:size]
+    if phase.size == 0 or phase[-1] >= n_days - censor:
+        return float("nan")
+    return float(offspring[:size].mean())
 
 
-def generation_interval(day: IntArray, source_episode: IntArray) -> float:
-    """Mean number of days between an infector's infection and the infections they cause."""
+def generation_interval(day: IntArray, source_episode: IntArray, n_days: int, censor: int) -> float:
+    """Mean number of days between an infector's infection and the infections they cause.
+
+    Only infectors whose transmission is fully observed (infected before
+    ``n_days - censor``) count, so that short runs are not biased towards
+    short intervals.
+    """
     linked = source_episode >= 0
+    linked[linked] = day[source_episode[linked]] < n_days - censor
     if not linked.any():
         return float("nan")
     return float((day[linked] - day[source_episode[linked]]).mean())

@@ -75,7 +75,8 @@ class Policy:
     """
 
     def before_day(self, ctx: DayContext) -> None:
-        """Called before any contact happens."""
+        """Called before any contact happens. Infect or vaccinate here, not in :meth:`after_day`:
+        the day's disease transitions have already been checked by then."""
 
     def after_day(self, ctx: DayContext) -> None:
         """Called once the day's infections and disease transitions are done."""
@@ -189,7 +190,9 @@ def _transmission_scalars(log: dict[str, np.ndarray], n_individuals: int, config
         "r_initial": analysis.initial_reproduction(
             log["day"], offspring, n_individuals, config.n_days, config.disease.longest_infection
         ),
-        "generation_interval": analysis.generation_interval(log["day"], log["source_episode"]),
+        "generation_interval": analysis.generation_interval(
+            log["day"], log["source_episode"], config.n_days, config.disease.longest_infection
+        ),
     }
 
 

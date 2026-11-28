@@ -4,7 +4,7 @@ from pandemic_simulation import ConfigError, get_scenario
 from pandemic_simulation.calibration import calibrate_transmission, scale_transmission
 from pandemic_simulation.config import ContactRates
 
-SMALL = {"population.n_individuals": 2000, "n_days": 40, "initial_infections": 10}
+SMALL = {"population.n_individuals": 2000, "n_days": 90, "initial_infections": 10}
 
 
 def calibrate(target, scenario_id=-1, **overrides):
@@ -41,6 +41,7 @@ def test_unreachable_targets_are_reported_as_not_converged():
         ({"target": 2.0, "scenario_id": 7}, "cannot be calibrated"),
         ({"target": 2.0, "n_days": 20}, "simulated days"),
         ({"target": 2.0, "initial_infections": 0}, "seed some infections"),
+        ({"target": 2.0, "n_days": 30, "population.n_individuals": 20000}, "did not end in time"),
     ],
 )
 def test_invalid_calibrations_are_refused(kwargs, message):

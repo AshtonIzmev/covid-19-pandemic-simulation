@@ -71,10 +71,14 @@ def _mean_with_error(ax: Axes, result: EnsembleResult, name: str, color: str, la
     ax.set(xlim=(-0.5, result.n_days - 0.5), xlabel=DAY_LABEL, ylabel=label)
 
 
+def _title(result: EnsembleResult) -> str:
+    return f"Average of {result.n_runs} runs" if result.n_runs > 1 else "Single run"
+
+
 def plot_population(result: EnsembleResult) -> Figure:
     """Average number of individuals in each health status, day by day."""
     fig, axes = _figure()
-    _population_axes(axes[0, 0], result, {s: result.mean(s) for s in POPULATION_STACK}, "Average epidemic")
+    _population_axes(axes[0, 0], result, {s: result.mean(s) for s in POPULATION_STACK}, _title(result))
     return fig
 
 
@@ -99,7 +103,7 @@ def plot_hospitalized(result: EnsembleResult) -> Figure:
 
 def plot_summary(result: EnsembleResult) -> Figure:
     fig, axes = _figure(3, 1, size=(12, 12))
-    _population_axes(axes[0, 0], result, {s: result.mean(s) for s in POPULATION_STACK}, "Average epidemic")
+    _population_axes(axes[0, 0], result, {s: result.mean(s) for s in POPULATION_STACK}, _title(result))
     _mean_with_error(axes[1, 0], result, "new_cases", COLORS["new_cases"], "New cases", bars=True)
     _mean_with_error(axes[2, 0], result, "hospitalized", COLORS["hospitalized"], "Hospitalised", bars=True)
     return fig

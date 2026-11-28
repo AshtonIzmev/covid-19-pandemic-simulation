@@ -34,7 +34,7 @@ class Bounds(NamedTuple):
 
 
 def _check_probability(name: str, value: float) -> None:
-    if not (isinstance(value, (int, float)) and 0.0 <= value <= 1.0):
+    if isinstance(value, bool) or not (isinstance(value, (int, float)) and 0.0 <= value <= 1.0):
         raise ConfigError(f"{name} must be a probability in [0, 1], got {value!r}")
 
 
@@ -44,7 +44,7 @@ def _check_int(name: str, value: int, minimum: int) -> None:
 
 
 def _check_positive(name: str, value: float) -> None:
-    if not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0):
+    if isinstance(value, bool) or not (isinstance(value, (int, float)) and math.isfinite(value) and value > 0):
         raise ConfigError(f"{name} must be a finite number > 0, got {value!r}")
 
 
@@ -119,6 +119,9 @@ class DiseaseConfig:
         for name in ("hospitalization_days", "hospital_stay_days", "recovery_days", "immunity_days"):
             if getattr(self, name).low < 1:
                 raise ConfigError(f"{name} must last at least one day, got {tuple(getattr(self, name))!r}")
+        # Symptom onset is checked from the end of the day of infection on.
+        if self.latent_days.low + self.presymptomatic_days.low < 1:
+            raise ConfigError("latent_days and presymptomatic_days must add up to at least one day")
         _check_probability("subclinical_infectiousness", self.subclinical_infectiousness)
         _check_probability("isolation_compliance", self.isolation_compliance)
         _check_probability("icu_fraction", self.icu_fraction)

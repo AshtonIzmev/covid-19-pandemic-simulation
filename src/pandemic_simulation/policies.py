@@ -143,7 +143,9 @@ class ImportedCases(Policy):
 
     per_day: int
 
-    def after_day(self, ctx: DayContext) -> None:
+    # Infections are added before the day so that their first end-of-day
+    # transitions are checked, like those of infections caught in town.
+    def before_day(self, ctx: DayContext) -> None:
         healthy = np.flatnonzero(ctx.state.status == Status.HEALTHY)
         if healthy.size:
             chosen = ctx.rng.choice(healthy, size=min(self.per_day, healthy.size), replace=False)
@@ -200,7 +202,7 @@ class VolunteerInfection(Policy):
 
     max_age: int
 
-    def after_day(self, ctx: DayContext) -> None:
+    def before_day(self, ctx: DayContext) -> None:
         pop = ctx.population
         eligible = np.flatnonzero((ctx.state.status == Status.HEALTHY) & pop.is_adult & (pop.age <= self.max_age))
         n = min(eligible.size, pop.n_individuals // 1000)

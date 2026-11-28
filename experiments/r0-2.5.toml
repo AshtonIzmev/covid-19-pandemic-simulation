@@ -1,0 +1,19 @@
+# Unmitigated epidemic calibrated to R0 = 2.5, a common estimate for the
+# ancestral SARS-CoV-2 strain. The contact probabilities are the scenario -1
+# defaults multiplied by the factor found by:
+#
+#   pandemic-sim calibrate -s -1 --individuals 10000 --days 60 \
+#       --initial-infections 20 --runs 8 --target 2.5
+#
+# Run with:  pandemic-sim run -s -1 --config experiments/r0-2.5.toml --runs 20
+
+initial_infections = 20
+
+[population]
+n_individuals = 10000
+
+[rates]
+house = 0.1768
+work = 0.03536
+store = 0.07071
+transport = 0.03536

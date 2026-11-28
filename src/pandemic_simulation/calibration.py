@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from pandemic_simulation.analysis import Estimate, estimate
+from pandemic_simulation.analysis import INITIAL_PHASE, Estimate, estimate
 from pandemic_simulation.config import ConfigError, ContactRates, SimulationConfig
 from pandemic_simulation.runner import population_for, run_ensemble
 from pandemic_simulation.scenarios import Scenario
@@ -94,6 +94,12 @@ def calibrate_transmission(
                 scenario, trial, params, n_runs=n_runs, seed=seed, workers=workers, population=population
             )
             cache[scale] = estimate(result.outcomes["r_initial"])
+            if cache[scale].n < n_runs:
+                raise ConfigError(
+                    f"with transmission x {scale:.4g}, the initial phase of the epidemic (until "
+                    f"{INITIAL_PHASE:.0%} of the population is infected) did not end in time to be observed "
+                    "in every run: simulate more days or seed more infections"
+                )
             r = cache[scale].mean
             evaluations.append((scale, r))
             if on_evaluation is not None:
@@ -103,8 +109,9 @@ def calibrate_transmission(
     def gap(scale: float) -> float:
         return abs(cache[scale].mean - target)
 
-    if not math.isfinite(evaluate(1.0)):
-        raise ConfigError("no initial reproduction number could be measured: seed some infections")
+    if config.initial_infections <= 0:
+        raise ConfigError("calibration measures the spread from day 0: seed some infections")
+    evaluate(1.0)
     # Bracket the target by doubling or halving the factor, then bisect in log space.
     if cache[1.0].mean < target:
         low, high = 1.0, 2.0

@@ -201,3 +201,20 @@ def test_households_reproduce_the_moroccan_size_distribution():
     # floor() of a normal(4.52, 4.71) clipped to [1, 10]
     assert sizes.mean() == pytest.approx(4.1, abs=0.1)
     assert pop.is_adult.sum() == np.minimum(np.diff(pop.house_indptr), 2).sum()
+
+
+def test_outside_infections_follow_the_same_timeline_as_local_ones():
+    """Regression: imported cases added after the day missed their first transitions forever."""
+    from pandemic_simulation.config import DiseaseConfig
+
+    pop = make_population([1] * 50)
+    config = SimulationConfig(
+        population=pop.config,
+        disease=DiseaseConfig(recovery_days=(1, 2), hospitalization_days=(1, 2)),
+        rates=ContactRates(house=0.0, work=0.0, store=0.0, transport=0.0),
+        initial_infections=0,
+        n_days=10,
+    )
+    run = simulate(pop, config, ImportedCases(per_day=3), np.random.default_rng(0))
+    carriers = run.series["infected"] + run.series["isolated"] + run.series["hospitalized"]
+    assert carriers.max() <= 3  # each day's imports recover by the end of the day

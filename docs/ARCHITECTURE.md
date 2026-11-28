@@ -1,30 +1,33 @@
 # Architecture
 
 ```
-cli.py ──▶ scenarios.py ──▶ runner.py ──▶ engine.py ──▶ dynamics.py
-  │            │               │             │              │
-  │            ▼               ▼             ▼              ▼
-  │        policies.py    population.py   state.py      _arrays.py
-  ▼                            │
-plotting.py / animation.py     ▼
-  ▲                       demographics.py
-  └──── results.py ◀──── (everything is configured by config.py)
+cli.py ──▶ calibration.py ──▶ runner.py ──▶ engine.py ──▶ dynamics.py
+  │            scenarios.py ──▶    │             │              │
+  │                │               ▼             ▼              ▼
+  │                ▼          population.py   state.py      _arrays.py
+  │           policies.py          │          (transmission log)
+  ▼                                ▼
+plotting.py / animation.py    demographics.py (reference data)
+  ▲
+  └── results.py ◀── analysis.py (estimators, outcomes)   (all configured by config.py)
 ```
 
 | Module | Responsibility |
 |---|---|
-| `config.py` | Frozen, validated dataclasses; `with_overrides` for dotted-path changes |
-| `demographics.py` | Reference tables and vectorised samplers |
+| `config.py` | Frozen, validated dataclasses; `with_overrides`, TOML experiment files, `PATH=VALUE` parsing |
+| `demographics.py` | Reference data (age pyramid, clinical ratios) and vectorised samplers |
 | `population.py` | Builds the immutable `Population` (households, work, stores, commuting graph) |
-| `state.py` | `Status` and the mutable per-run `EpidemicState` |
-| `dynamics.py` | One day of transmission and disease progression, vectorised |
+| `state.py` | `Status`, the mutable per-run `EpidemicState` and its transmission log |
+| `dynamics.py` | One day of transmission (with infector attribution) and natural history, vectorised |
+| `analysis.py` | Reproduction numbers, generation interval, per-run outcomes and their estimates |
 | `engine.py` | The day loop, `Policy` hooks and `DayContext` |
 | `policies.py` | Reusable interventions |
 | `scenarios.py` | The catalogue: settings, parameters and policy factory per scenario |
-| `runner.py` | Ensembles and sweeps, serial or in a process pool |
+| `runner.py` | Ensembles and sweeps over any field, serial or in a process pool; provenance |
+| `calibration.py` | Transmissibility factor for a target R0 |
 | `results.py` | `RunResult`, `EnsembleResult` (save/load), `SweepResult` |
 | `plotting.py`, `animation.py` | Pure functions from results to figures |
-| `cli.py` | Argument parsing and the four commands |
+| `cli.py` | Argument parsing and the six commands |
 
 ## Design decisions
 
@@ -48,10 +51,20 @@ frozen; everything a run mutates lives in its `EpidemicState` (including a
 private copy of behaviour, which some scenarios alter). Runs cannot leak
 into each other, and the population can be shared across processes.
 
-**Layered configuration.** Library defaults < scenario settings < explicit
-user values, merged in one `with_overrides` call, so validation sees the
-final values. Command-line flags used to be silently overwritten by
-scenario code.
+**Layered configuration.** Library defaults < scenario settings < experiment
+file < `--set` < dedicated options, merged in one `with_overrides` call, so
+validation sees the final values. Command-line flags used to be silently
+overwritten by scenario code.
+
+**Measure, don't assume.** Every infection is attributed to an infector,
+which turns each run into a transmission tree. Reproduction numbers,
+generation intervals and infections by place are computed from that tree,
+exactly, rather than estimated from case counts. The attribution costs one
+extra sort per day.
+
+**Results carry their provenance.** Saved results and JSON summaries embed
+the full configuration, scenario parameters, seed and package version, so
+any figure can be reproduced from its file.
 
 **Reproducibility by construction.** One integer seed is expanded with
 `numpy.random.SeedSequence` into a population stream and one stream per run
@@ -76,7 +89,7 @@ psutil and tqdm were replaced by a few lines of numpy each.
 |---|---|---|
 | Build the town | 12.6 s | 1.5 s |
 | Lockdown run (scenario 0) | 6.1 s | 0.3 s |
-| Unmitigated epidemic (scenario −1) | ≥ 6 s, grows with spread | 0.9 s |
+| Unmitigated epidemic (scenario −1) | ≥ 6 s, grows with spread | about 1 s |
 
 In an unmitigated epidemic, half of the time is spent in commuting contacts,
 which is where any further optimisation should start.
@@ -91,3 +104,6 @@ which is where any further optimisation should start.
 3. Add its parameters to `EXAMPLE_PARAMS` in `tests/test_scenarios.py`, unit
    tests for the policy in `tests/test_policies.py`, and, if it makes a
    claim about outcomes, a check in `tests/test_validation.py`.
+
+Scenario variations that only change parameters do not need code: write an
+experiment file in `experiments/` (they are validated by the test suite).

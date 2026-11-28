@@ -90,8 +90,10 @@ def test_representative_runs_span_the_death_range(ensemble):
     assert deaths[runs[-1]] == deaths.max()
 
 
-def test_reproduction_chart_reports_the_initial_reproduction_number(ensemble):
-    fig = pl.plot_reproduction(ensemble)
+def test_reproduction_chart_reports_the_initial_reproduction_number():
+    scenario = get_scenario(-1)
+    config = scenario.configure({"population.n_individuals": 500, "n_days": 60})
+    fig = pl.plot_reproduction(run_scenario(scenario, config, {}, n_runs=2, seed=1))
     assert "initial R" in fig.axes[0].get_title()
 
 

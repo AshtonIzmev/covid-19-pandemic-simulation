@@ -125,7 +125,7 @@ def test_rogue_neighborhoods_change_whole_blocks_once():
 
 def test_imported_cases_infect_healthy_people_and_count_as_new(pop):
     ctx = context(pop, [H, H, M, M, M, M, M, M, M, M])
-    policies.ImportedCases(per_day=5).after_day(ctx)
+    policies.ImportedCases(per_day=5).before_day(ctx)
     assert ctx.state.status.tolist()[:2] == [I, I]
     assert ctx.state.new_cases == 2
 
@@ -162,7 +162,7 @@ class TestProgressiveUnlock:
 def test_volunteers_are_young_healthy_adults_isolated_on_the_spot():
     pop = make_population([4] * 500, age=np.tile([25, 60, 10, 10], 500))
     ctx = context(pop, [H] * 2000)
-    policies.VolunteerInfection(max_age=30).after_day(ctx)
+    policies.VolunteerInfection(max_age=30).before_day(ctx)
     volunteers = np.flatnonzero(ctx.state.status == Status.ISOLATED)
     assert volunteers.size == 2  # one per thousand inhabitants
     assert (pop.age[volunteers] == 25).all()

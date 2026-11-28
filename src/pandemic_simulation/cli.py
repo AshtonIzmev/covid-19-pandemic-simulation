@@ -307,6 +307,10 @@ def command_sweep(args: argparse.Namespace) -> int:
     scenario, config, params = _prepare(args)
     if scenario.sweep is not None:
         raise ConfigError(f"scenario {scenario.id} is already a sweep; pick a scenario with daily series")
+    if scenario.controls_rates and args.param.startswith("rates."):
+        raise ConfigError(
+            f"scenario {scenario.id} sets contact rates itself: sweeping {args.param} would have no effect"
+        )
     variants = sweep_values(config, args.param, args.values)
     log.info("sweeping %s over %s: %d runs each", args.param, args.values, args.runs)
     start = time.perf_counter()

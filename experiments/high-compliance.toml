@@ -1,0 +1,12 @@
+# Same disease, a more disciplined town: most symptomatic people isolate at
+# onset, and fewer hospital patients need intensive care thanks to earlier
+# treatment. Compare with the defaults:
+#
+#   pandemic-sim run -s -1 --config experiments/high-compliance.toml --runs 20
+
+[population]
+n_individuals = 10000
+
+[disease]
+isolation_compliance = 0.8
+icu_fraction = 0.15
