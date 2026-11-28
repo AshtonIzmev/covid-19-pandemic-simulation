@@ -29,7 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "build>=1.2",
+    "build>=1.6.1",
     "hypothesis>=6.100",
     "mypy==2.4.1",  # linters are pinned: a new rule must not break CI unannounced (Dependabot bumps them)
     "pre-commit>=3.7",
