@@ -1,9 +1,8 @@
-env_models/*
-!env_models/.gitkeep
-images/output/*
-!images/output/.gitkeep
+# Default output of `pandemic-sim run` / `animate`
+/output/
 
 .idea
+.ruff_cache/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
