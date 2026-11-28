@@ -9,12 +9,22 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from pandemic_simulation import dynamics
+from pandemic_simulation import analysis, dynamics
 from pandemic_simulation._arrays import FloatArray
 from pandemic_simulation.config import ContactRates, SimulationConfig
 from pandemic_simulation.population import Population
 from pandemic_simulation.results import METRICS, RunResult
-from pandemic_simulation.state import EpidemicState, Status
+from pandemic_simulation.state import EpidemicState, Place, Status
+
+#: Daily infection series by place; imported and deliberate infections are grouped as "other".
+_PLACE_SERIES = {
+    Place.HOUSE: "infections_house",
+    Place.TRANSPORT: "infections_transport",
+    Place.WORK: "infections_work",
+    Place.STORE: "infections_store",
+    Place.IMPORTED: "infections_other",
+    Place.VOLUNTEER: "infections_other",
+}
 
 #: Days of the week (0 is Monday) on which people shop instead of commuting.
 WEEKEND = (5, 6)
@@ -40,6 +50,11 @@ class DayContext:
     @property
     def hospitalized(self) -> int:
         return self.state.count(Status.HOSPITALIZED)
+
+    @property
+    def icu_demand(self) -> float:
+        """Hospitalised patients who need intensive care."""
+        return self.config.disease.icu_fraction * self.hospitalized
 
     @property
     def new_cases_today(self) -> int:
@@ -92,10 +107,11 @@ def simulate(
     rng: np.random.Generator,
     *,
     record_history: bool = False,
+    record_transmissions: bool = False,
     profile: bool = False,
     on_day: Callable[[int], None] | None = None,
 ) -> RunResult:
-    """Run one simulation and return its daily series.
+    """Run one simulation and return its daily series and outcomes.
 
     On working days, people meet at home, while commuting and at work. On
     weekends they meet at home and in grocery stores.
@@ -109,7 +125,7 @@ def simulate(
     profiler = _Profiler(profile)
 
     for day in range(config.n_days):
-        ctx.day = day
+        ctx.day = state.day = day
         with profiler.step("policy"):
             policy.before_day(ctx)
         with profiler.step("houses"):
@@ -124,7 +140,7 @@ def simulate(
             with profiler.step("workplaces"):
                 dynamics.propagate_in_workplaces(population, state, ctx.rates, commuting, rng)
         with profiler.step("disease"):
-            dynamics.progress_disease(population, state, config.disease, config.available_beds, rng)
+            dynamics.progress_disease(population, state, config.disease, config.icu_beds, rng)
         with profiler.step("policy"):
             policy.after_day(ctx)
             lockdown = policy.lockdown_level(ctx)
@@ -135,7 +151,46 @@ def simulate(
         if on_day is not None:
             on_day(day)
 
-    return RunResult(series=series, extras=dict(ctx._extras), timings=profiler.totals, history=history)
+    log = state.log.arrays()
+    _add_transmission_series(series, log, config)
+    outcomes = analysis.run_outcomes(
+        series,
+        _transmission_scalars(log, population.n_individuals, config),
+        population.n_individuals,
+        config.icu_beds,
+        config.disease.icu_fraction,
+    )
+    return RunResult(
+        series=series,
+        outcomes=outcomes,
+        extras=dict(ctx._extras),
+        timings=profiler.totals,
+        history=history,
+        transmissions=log if record_transmissions else None,
+    )
+
+
+def _add_transmission_series(
+    series: dict[str, FloatArray], log: dict[str, np.ndarray], config: SimulationConfig
+) -> None:
+    for place, name in _PLACE_SERIES.items():
+        mine = log["place"] == place
+        series[name] += np.bincount(log["day"][mine], minlength=config.n_days)[: config.n_days]
+    offspring = analysis.offspring_counts(log["source_episode"])
+    series["r_effective"] = analysis.cohort_reproduction(
+        log["day"], offspring, config.n_days, config.disease.longest_infection
+    )
+
+
+def _transmission_scalars(log: dict[str, np.ndarray], n_individuals: int, config: SimulationConfig) -> dict[str, float]:
+    offspring = analysis.offspring_counts(log["source_episode"])
+    return {
+        "infections_total": float(log["day"].size),
+        "r_initial": analysis.initial_reproduction(
+            log["day"], offspring, n_individuals, config.n_days, config.disease.longest_infection
+        ),
+        "generation_interval": analysis.generation_interval(log["day"], log["source_episode"]),
+    }
 
 
 def _record_day(series: dict[str, FloatArray], day: int, state: EpidemicState, lockdown: float) -> None:
@@ -150,5 +205,4 @@ def _record_day(series: dict[str, FloatArray], day: int, state: EpidemicState, l
     series["isolated"][day] = counts[Status.ISOLATED]
     series["contagious"][day] = contagious
     series["new_cases"][day] = new_cases
-    series["r_daily"][day] = new_cases / (1 + contagious)
     series["lockdown"][day] = lockdown

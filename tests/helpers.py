@@ -7,9 +7,9 @@ from collections.abc import Sequence
 import numpy as np
 
 from pandemic_simulation import demographics as demo
-from pandemic_simulation.config import ContactRates, PopulationConfig
+from pandemic_simulation.config import ContactRates, DiseaseConfig, PopulationConfig
 from pandemic_simulation.population import Population
-from pandemic_simulation.state import EpidemicState, Status
+from pandemic_simulation.state import Durations, EpidemicState, Status
 
 #: Rates with every transmission switched off; tests turn on what they need.
 NO_CONTACT = ContactRates(remote_work=0.0, store_preference=1.0, house=0.0, work=0.0, store=0.0, transport=0.0)
@@ -24,9 +24,9 @@ def make_population(
     house_stores: Sequence[Sequence[int]] | None = None,
     transport: dict[int, Sequence[int]] | None = None,
     transport_contact_cap: int = 10,
-    mortality: float | None = None,
+    fatality: float | None = None,
     hospitalization: float | None = None,
-    symptom: float | None = None,
+    symptomatic: float | None = None,
 ) -> Population:
     """A town with the given household sizes. Unless told otherwise nobody works,
     everyone shops at store 0, and rates follow the age tables."""
@@ -59,9 +59,9 @@ def make_population(
         age=ages,
         is_adult=rank < 2,
         behavior=np.broadcast_to(np.asarray(behavior, dtype=np.float64), n).copy(),
-        mortality_rate=rate(mortality, demo.MORTALITY_BY_DECADE),
-        hospitalization_rate=rate(hospitalization, demo.HOSPITALIZATION_BY_DECADE),
-        symptom_rate=rate(symptom, demo.SYMPTOM_BY_DECADE),
+        infection_fatality=rate(fatality, demo.INFECTION_FATALITY_BY_DECADE),
+        hospitalization_risk=rate(hospitalization, demo.HOSPITALIZATION_BY_DECADE),
+        symptomatic_fraction=rate(symptomatic, demo.SYMPTOMATIC_BY_DECADE),
         workplace_of=wp,
         workplace_indptr=wp_indptr,
         workplace_members=workers[order],
@@ -78,31 +78,50 @@ def make_state(
     statuses: Sequence[Status | int],
     *,
     contagious: bool = True,
-    hospital_in: int = 50,
-    outcome_in: int = 60,
-    outcome_duration: int = 20,
+    symptomatic: bool = True,
+    severe: bool = False,
+    day: int = 10,
+    infected_days_ago: int | None = None,
+    latent: int = 3,
+    presymptomatic: int = 2,
+    hospitalization: int = 50,
+    hospital_stay: int = 10,
+    recovery: int = 60,
     immunity: int = 500,
+    disease: DiseaseConfig | None = None,
 ) -> EpidemicState:
-    """A state where infected individuals are past incubation (if ``contagious``)
-    and no other clock is about to ring unless asked."""
+    """A state on day ``day`` with the given statuses and the same delays for everyone.
+
+    Carriers were infected ``infected_days_ago`` days ago (by default: just
+    enough to be contagious, or today when ``contagious`` is False), and are
+    symptomatic but not severe unless told otherwise. No transition falls due
+    unless a test asks for it.
+    """
     n = population.n_individuals
+    state = EpidemicState.initial(population, disease or DiseaseConfig(), 0, np.random.default_rng(0))
     status = np.asarray(statuses, dtype=np.int8)
     assert status.size == n, f"expected {n} statuses, got {status.size}"
-    durations = (
-        np.full(n, 5, dtype=np.int64),
-        np.full(n, hospital_in, dtype=np.int64),
-        np.full(n, outcome_duration, dtype=np.int64),
-        np.full(n, immunity, dtype=np.int64),
+    state.status[:] = status
+
+    def full(value: int) -> np.ndarray:
+        return np.full(n, value, dtype=np.int64)
+
+    state.durations = Durations(
+        latent=full(latent),
+        presymptomatic=full(presymptomatic),
+        hospitalization=full(hospitalization),
+        hospital_stay=full(hospital_stay),
+        recovery=full(recovery),
+        immunity=full(immunity),
     )
-    return EpidemicState(
-        status=status.copy(),
-        days_to_contagious=np.full(n, -1 if contagious else 3, dtype=np.int64),
-        days_to_hospital=np.full(n, hospital_in, dtype=np.int64),
-        days_to_outcome=np.full(n, outcome_in, dtype=np.int64),
-        days_of_immunity=np.full(n, immunity, dtype=np.int64),
-        durations=durations,
-        behavior=population.behavior.copy(),
-    )
+    state.day = day
+    carriers = np.isin(status, (Status.INFECTED, Status.ISOLATED, Status.HOSPITALIZED))
+    ago = infected_days_ago if infected_days_ago is not None else (latent if contagious else 0)
+    state.infected_on[carriers] = day - ago
+    state.symptomatic[carriers] = symptomatic
+    state.severe[carriers] = severe
+    state.recovered_on[status == Status.IMMUNE] = day
+    return state
 
 
 H, I, M, D, P, S = (Status.HEALTHY, Status.INFECTED, Status.IMMUNE, Status.DEAD, Status.HOSPITALIZED, Status.ISOLATED)

@@ -9,9 +9,14 @@ escapes infection with probability ``prod_j (1 - p_ij)``. A single contact
 with probability ``p`` therefore infects with probability ``p``, and every
 additional contagious contact can only add risk.
 
-Behaviour (``> 1`` is riskier) scales those probabilities: the infector's
-everywhere, the susceptible's wherever they choose how close to get to
-strangers (work, stores).
+The infector's infectiousness (behaviour, reduced for asymptomatic cases)
+scales every exposure; the susceptible's behaviour also scales exposures
+wherever they choose how close to get to strangers (work, stores).
+
+Each infection is attributed to one of the exposures that could have caused
+it, with probability proportional to that exposure's share of the infection
+hazard ``-log(1 - p)``. This builds the transmission tree used for
+reproduction numbers and generation intervals.
 """
 
 from __future__ import annotations
@@ -22,22 +27,43 @@ from pandemic_simulation._arrays import BoolArray, FloatArray, IntArray, csr_fro
 from pandemic_simulation._arrays import rank_within_groups as _rank_within_groups
 from pandemic_simulation.config import ContactRates, DiseaseConfig
 from pandemic_simulation.population import Population
-from pandemic_simulation.state import CARRIER_STATUSES, EpidemicState, Status
+from pandemic_simulation.state import CARRIER_STATUSES, EpidemicState, Place, Status
+
+#: Probabilities are capped just below 1 when converted to hazards.
+_MAX_P = 1.0 - 1e-12
 
 
 def apply_exposures(
-    state: EpidemicState, targets: IntArray, probabilities: FloatArray, rng: np.random.Generator
+    state: EpidemicState,
+    sources: IntArray,
+    targets: IntArray,
+    probabilities: FloatArray,
+    rng: np.random.Generator,
+    place: Place,
 ) -> int:
-    """Draw infections from independent exposures; return the number of new cases."""
+    """Draw infections from independent exposures ``source -> target``; return the number of new cases."""
     healthy = state.status[targets] == Status.HEALTHY
-    targets, probabilities = targets[healthy], probabilities[healthy]
+    sources, targets, probabilities = sources[healthy], targets[healthy], probabilities[healthy]
     if targets.size == 0:
         return 0
+    hazard = -np.log1p(-np.clip(probabilities, 0.0, _MAX_P))
     exposed, slot = np.unique(targets, return_inverse=True)
-    with np.errstate(divide="ignore"):  # p == 1 gives log(0) = -inf, i.e. certain infection
-        log_escape = np.bincount(slot, weights=np.log1p(-np.clip(probabilities, 0.0, 1.0)), minlength=exposed.size)
-    infected = exposed[rng.random(exposed.size) < -np.expm1(log_escape)]
-    return state.infect(infected)
+    total = np.bincount(slot, weights=hazard, minlength=exposed.size)
+    infected = rng.random(exposed.size) < -np.expm1(-total)
+    if not infected.any():
+        return 0
+
+    # Attribute each infection to one exposure, proportionally to its hazard.
+    rows = np.flatnonzero(infected[slot])
+    rows = rows[np.argsort(slot[rows], kind="stable")]
+    groups = slot[rows]
+    cumulative = np.cumsum(hazard[rows])
+    group_end = np.flatnonzero(np.r_[groups[1:] != groups[:-1], True])
+    group_start = np.r_[0, group_end[:-1] + 1]
+    before = np.where(group_start > 0, cumulative[np.maximum(group_start - 1, 0)], 0.0)
+    threshold = before + rng.random(group_end.size) * (cumulative[group_end] - before)
+    chosen = np.minimum(np.searchsorted(cumulative, threshold, side="right"), group_end)
+    return state.infect(targets[rows[chosen]], rng, place, state.episode[sources[rows[chosen]]])
 
 
 def _contacts_in_groups(
@@ -56,8 +82,8 @@ def propagate_in_houses(
     houses = population.house_of[infectors]
     starts = population.house_indptr[houses]
     targets, owner = expand_ranges(starts, population.house_indptr[houses + 1] - starts)
-    probabilities = rates.house * state.behavior[infectors[owner]]
-    return apply_exposures(state, targets, probabilities, rng)
+    sources = infectors[owner]
+    return apply_exposures(state, sources, targets, rates.house * state.infectiousness(sources), rng, Place.HOUSE)
 
 
 def draw_commuters(
@@ -89,7 +115,8 @@ def propagate_in_transport(
     sources, targets = sources[on_board], targets[on_board]
     met = _rank_within_groups(sources, rng.random(sources.size)) < population.config.transport_contact_cap
     sources, targets = sources[met], targets[met]
-    return apply_exposures(state, targets, rates.transport * state.behavior[sources], rng)
+    probabilities = rates.transport * state.infectiousness(sources)
+    return apply_exposures(state, sources, targets, probabilities, rng, Place.TRANSPORT)
 
 
 def propagate_in_workplaces(
@@ -105,8 +132,8 @@ def propagate_in_workplaces(
     )
     present = commuting[targets]
     sources, targets = sources[present], targets[present]
-    probabilities = rates.work * state.behavior[sources] * state.behavior[targets]
-    return apply_exposures(state, targets, probabilities, rng)
+    probabilities = rates.work * state.infectiousness(sources) * state.behavior[targets]
+    return apply_exposures(state, sources, targets, probabilities, rng, Place.WORK)
 
 
 def draw_shoppers(
@@ -138,62 +165,63 @@ def propagate_in_stores(
     contagious = state.contagious()[shoppers]
     indptr, order = csr_from_groups(stores, population.n_stores)
     sources, targets = _contacts_in_groups(shoppers[contagious], stores[contagious], indptr, shoppers[order])
-    probabilities = rates.store * state.behavior[sources] * state.behavior[targets]
-    return apply_exposures(state, targets, probabilities, rng)
+    probabilities = rates.store * state.infectiousness(sources) * state.behavior[targets]
+    return apply_exposures(state, sources, targets, probabilities, rng, Place.STORE)
 
 
 def progress_disease(
     population: Population,
     state: EpidemicState,
     disease: DiseaseConfig,
-    available_beds: float,
+    icu_beds: float,
     rng: np.random.Generator,
 ) -> None:
-    """Advance every disease clock by one day and apply the transitions that fall due.
+    """Apply the transitions that fall due at the end of ``state.day``.
 
-    A clock set to ``d`` days runs out at the end of the ``d``-th day it runs,
-    so every delay counts from the day of infection ``t``: with an incubation
-    of ``d`` days an individual is contagious from day ``t + d``, and with a
-    hospitalisation (or outcome) delay of ``d`` days the change shows from day
-    ``t + d``. In order:
+    A delay of ``d`` days for an individual infected on day ``t`` ends at the
+    end of day ``t + d - 1``, so its effect shows from day ``t + d``. In order:
 
-    1. infected individuals whose hospitalisation day has come may be
-       hospitalised; their infected household members then isolate;
-    2. other infected individuals self-isolate at a daily rate proportional to
-       how symptomatic their age group is;
-    3. carriers whose outcome day has come die or recover. Hospitalised
-       patients die more often once intensive care is saturated;
-    4. immunity wanes, and individuals who lose it become susceptible again.
+    1. symptomatic cases self-isolate at symptom onset, with probability
+       ``isolation_compliance``;
+    2. severe cases are admitted to hospital (isolated or not); their infected
+       household members isolate;
+    3. hospital patients reach the end of their stay and die with their
+       in-hospital fatality, multiplied by the pressure on intensive care
+       (ICU demand over ICU beds) once it is saturated; others are
+       discharged immune;
+    4. cases that were never hospitalised recover;
+    5. immunity wanes.
     """
     status = state.status
-    # Recoveries of today start their immunity tomorrow: select who wanes first.
-    immune = np.flatnonzero(status == Status.IMMUNE)
-    icu_pressure = max(1.0, float(np.count_nonzero(status == Status.HOSPITALIZED)) / available_beds)
+    durations = state.durations
+    elapsed = state.day + 1 - state.infected_on
+    # Selected before today's recoveries, whose immunity starts tomorrow.
+    waning = (status == Status.IMMUNE) & (state.day + 1 - state.recovered_on >= durations.immunity)
+    icu_demand = disease.icu_fraction * np.count_nonzero(status == Status.HOSPITALIZED)
+    icu_pressure = max(1.0, float(icu_demand) / icu_beds)
 
-    carriers = state.has(*CARRIER_STATUSES)
-    state.days_to_contagious[carriers] -= 1
-    state.days_to_hospital[carriers] -= 1
-    state.days_to_outcome[carriers] -= 1
+    onset = (status == Status.INFECTED) & state.symptomatic & (elapsed == durations.latent + durations.presymptomatic)
+    status[onset & (rng.random(status.size) < disease.isolation_compliance)] = Status.ISOLATED
 
-    due = np.flatnonzero((status == Status.INFECTED) & (state.days_to_hospital == 0))
-    risk = population.hospitalization_rate[due] * disease.hospitalization_multiplier
-    hospitalized = due[rng.random(due.size) < risk]
-    status[hospitalized] = Status.HOSPITALIZED
-    family = np.isin(population.house_of, population.house_of[hospitalized])
+    admitted = np.flatnonzero(
+        state.has(Status.INFECTED, Status.ISOLATED) & state.severe & (elapsed == durations.hospitalization)
+    )
+    status[admitted] = Status.HOSPITALIZED
+    family = np.isin(population.house_of, population.house_of[admitted])
     status[family & (status == Status.INFECTED)] = Status.ISOLATED
 
-    infected = np.flatnonzero(status == Status.INFECTED)
-    daily_rate = population.symptom_rate[infected] * disease.hospitalization_multiplier
-    status[infected[rng.random(infected.size) * state.durations[2][infected] < daily_rate]] = Status.ISOLATED
+    leaving = np.flatnonzero(
+        (status == Status.HOSPITALIZED) & (elapsed == durations.hospitalization + durations.hospital_stay)
+    )
+    dies = rng.random(leaving.size) < state.p_death_in_hospital[leaving] * icu_pressure
+    status[leaving[dies]] = Status.DEAD
+    state.recover(leaving[~dies])
 
-    deciding = np.flatnonzero(state.has(*CARRIER_STATUSES) & (state.days_to_outcome == 0))
-    fatality = population.mortality_rate[deciding] * disease.mortality_multiplier
-    fatality = np.where(status[deciding] == Status.HOSPITALIZED, fatality * icu_pressure, fatality)
-    dies = rng.random(deciding.size) < fatality
-    status[deciding[dies]] = Status.DEAD
-    status[deciding[~dies]] = Status.IMMUNE
+    recovering = np.flatnonzero(state.has(*CARRIER_STATUSES) & ~state.severe & (elapsed == durations.recovery))
+    state.recover(recovering)
 
-    state.days_of_immunity[immune] -= 1
-    waned = immune[state.days_of_immunity[immune] <= 0]
+    waned = np.flatnonzero(waning)
     status[waned] = Status.HEALTHY
-    state.reset_clocks(waned)
+    state.infected_on[waned] = -1
+    state.symptomatic[waned] = False
+    state.severe[waned] = False

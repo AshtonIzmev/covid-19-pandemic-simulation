@@ -155,7 +155,7 @@ class TestProgressiveUnlock:
         for _ in range(14):
             advance(policy, ctx, hospitalized=0)
         for _ in range(14):
-            advance(policy, ctx, hospitalized=5)  # 5 patients, 1 bed
+            advance(policy, ctx, hospitalized=10)  # 10 patients, 1.9 needing one of the 1 ICU bed
         assert policy.progress == pytest.approx(expected)
 
 

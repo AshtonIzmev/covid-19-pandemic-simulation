@@ -4,21 +4,23 @@ Seeding
 -------
 A single integer seed determines everything. It is expanded with
 :class:`numpy.random.SeedSequence` into one stream for the population and one
-independent stream per run (and per variant), so results do not depend on
+independent stream per run, so results do not depend on
 the number of worker processes or on the order in which runs finish.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from pandemic_simulation.config import SimulationConfig
+from pandemic_simulation._arrays import FloatArray
+from pandemic_simulation.config import ConfigError, SimulationConfig, with_overrides
 from pandemic_simulation.engine import simulate
 from pandemic_simulation.population import Population, build_population
 from pandemic_simulation.results import EnsembleResult, RunResult, SweepResult
@@ -50,7 +52,6 @@ def run_seeds(seed: int, n_runs: int) -> list[np.random.SeedSequence]:
 @dataclass(frozen=True)
 class _Job:
     run: int
-    variant: int
     config: SimulationConfig
     seed: np.random.SeedSequence
 
@@ -75,6 +76,106 @@ def _execute_in_worker(job: _Job) -> tuple[_Job, RunResult]:
     return _run_job(job, *_worker_context)
 
 
+def provenance(scenario: Scenario, config: SimulationConfig, params: Mapping[str, Any], seed: int) -> dict[str, Any]:
+    """Everything needed to reproduce a result, stored with it."""
+    from pandemic_simulation import __version__
+
+    return {
+        "scenario_id": scenario.id,
+        "params": dict(params),
+        "seed": seed,
+        "version": __version__,
+        "n_individuals": config.population.n_individuals,
+        "icu_beds": config.icu_beds,
+        "icu_fraction": config.disease.icu_fraction,
+        "config": dataclasses.asdict(config),
+    }
+
+
+def run_ensemble(
+    scenario: Scenario,
+    config: SimulationConfig,
+    params: Mapping[str, Any],
+    *,
+    n_runs: int = 1,
+    seed: int = 42,
+    workers: int = 1,
+    population: Population | None = None,
+    progress: ProgressCallback | None = None,
+) -> EnsembleResult:
+    """Run ``n_runs`` independent simulations of a scenario with one configuration.
+
+    With ``workers != 1``, scripts must call this under
+    ``if __name__ == "__main__":``, as for any process pool on platforms that
+    start workers by re-importing the main module (macOS, Windows).
+    """
+    if n_runs < 1:
+        raise ValueError(f"n_runs must be >= 1, got {n_runs}")
+    population = population or population_for(config, seed)
+    jobs = [_Job(run, config, run_seed) for run, run_seed in enumerate(run_seeds(seed, n_runs))]
+    results = _run_jobs(jobs, population, scenario.id, params, resolve_workers(workers), progress)
+    ordered = [result for _, result in sorted(results, key=lambda jr: jr[0].run)]
+    return EnsembleResult.from_runs(scenario.name, ordered, provenance(scenario, config, params, seed))
+
+
+def run_sweep(
+    scenario: Scenario,
+    variants: Sequence[tuple[float, SimulationConfig]],
+    params: Mapping[str, Any],
+    parameter: str,
+    *,
+    n_runs: int = 1,
+    seed: int = 42,
+    workers: int = 1,
+    progress: ProgressCallback | None = None,
+) -> SweepResult:
+    """Run an ensemble for each ``(value, config)`` variant.
+
+    Every variant reuses the same run seeds (common random numbers), so
+    differences between variants are not blurred by unrelated noise. The
+    population is rebuilt only when a variant changes its structure.
+    """
+    if not variants:
+        raise ValueError("a sweep needs at least one value")
+    total = n_runs * len(variants)
+    outcomes: dict[str, FloatArray] = {}
+    population: Population | None = None
+    for index, (_, config) in enumerate(variants):
+        if population is None or population.config != config.population:
+            population = population_for(config, seed)
+
+        def report(done: int, _: int, offset: int = index * n_runs) -> None:
+            if progress is not None:
+                progress(offset + done, total)
+
+        ensemble = run_ensemble(
+            scenario, config, params, n_runs=n_runs, seed=seed, workers=workers, population=population, progress=report
+        )
+        for name, values in ensemble.outcomes.items():
+            outcomes.setdefault(name, np.zeros((n_runs, len(variants))))[:, index] = values
+    metadata = provenance(scenario, variants[0][1], params, seed) | {"parameter": parameter}
+    return SweepResult(
+        scenario=scenario.name,
+        parameter=parameter,
+        values=np.array([value for value, _ in variants], dtype=float),
+        outcomes=outcomes,
+        metadata=metadata,
+    )
+
+
+def sweep_values(config: SimulationConfig, path: str, values: Sequence[float]) -> list[tuple[float, SimulationConfig]]:
+    """Variants of ``config`` with the dotted field ``path`` set to each value (ints kept as ints)."""
+    current: Any = config
+    for part in path.split("."):
+        if not dataclasses.is_dataclass(current) or not hasattr(current, part):
+            raise ConfigError(f"{path!r} is not a configuration field")
+        current = getattr(current, part)
+    if isinstance(current, tuple) or dataclasses.is_dataclass(current):
+        raise ConfigError(f"{path!r} is not a numeric field; sweep a scalar such as 'rates.house'")
+    cast: Any = int if isinstance(current, int) and not isinstance(current, bool) else float
+    return [(float(v), with_overrides(config, {path: cast(v)})) for v in values]
+
+
 def run_scenario(
     scenario: Scenario,
     config: SimulationConfig,
@@ -87,54 +188,30 @@ def run_scenario(
     population: Population | None = None,
     progress: ProgressCallback | None = None,
 ) -> EnsembleResult | SweepResult:
-    """Run ``n_runs`` independent simulations of a scenario.
-
-    Returns an :class:`EnsembleResult`, or a :class:`SweepResult` for scenarios
-    that sweep over variants. With ``workers != 1``, scripts must call this
-    under ``if __name__ == "__main__":``, as for any process pool on platforms
-    that start workers by re-importing the main module (macOS, Windows).
-    """
-    if n_runs < 1:
-        raise ValueError(f"n_runs must be >= 1, got {n_runs}")
-    if scenario.sweep is not None and n_variants < 1:
-        raise ValueError(f"n_variants must be >= 1, got {n_variants}")
-    population = population or population_for(config, seed)
-    seeds = run_seeds(seed, n_runs)
-
-    if scenario.sweep is not None:
-        variants = scenario.sweep(config, params, n_variants)
-        jobs = [
-            _Job(run, v, variant_config, variant_seed)
-            for run, run_seed in enumerate(seeds)
-            for v, ((_, variant_config), variant_seed) in enumerate(
-                zip(variants, run_seed.spawn(len(variants)), strict=True)
-            )
-        ]
-    else:
-        jobs = [_Job(run, 0, config, run_seed) for run, run_seed in enumerate(seeds)]
-
-    results = _run_jobs(jobs, population, scenario.id, params, resolve_workers(workers), progress)
-    metadata = {
-        "scenario_id": scenario.id,
-        "params": dict(params),
-        "seed": seed,
-        "n_individuals": population.n_individuals,
-        "available_beds": config.available_beds,
-    }
-
-    if scenario.sweep is not None:
-        deaths = np.zeros((n_runs, len(variants)))
-        for job, result in results:
-            deaths[job.run, job.variant] = result.series["dead"][-1]
-        return SweepResult(
-            scenario=scenario.name,
-            parameter=scenario.sweep_parameter,
-            values=np.array([label for label, _ in variants]),
-            deaths=deaths,
-            metadata=metadata,
+    """Run a scenario: an ensemble, or a sweep for scenarios that define one (variants)."""
+    if scenario.sweep is None:
+        return run_ensemble(
+            scenario,
+            config,
+            params,
+            n_runs=n_runs,
+            seed=seed,
+            workers=workers,
+            population=population,
+            progress=progress,
         )
-    ordered = [result for _, result in sorted(results, key=lambda jr: jr[0].run)]
-    return EnsembleResult.from_runs(scenario.name, ordered, metadata)
+    if n_variants < 1:
+        raise ValueError(f"n_variants must be >= 1, got {n_variants}")
+    return run_sweep(
+        scenario,
+        scenario.sweep(config, params, n_variants),
+        params,
+        scenario.sweep_parameter,
+        n_runs=n_runs,
+        seed=seed,
+        workers=workers,
+        progress=progress,
+    )
 
 
 def _run_jobs(

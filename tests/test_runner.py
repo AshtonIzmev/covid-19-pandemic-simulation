@@ -24,7 +24,11 @@ def test_ensemble_stacks_runs(rng):
     assert isinstance(result, EnsembleResult)
     assert result.n_runs == 3
     assert result.n_days == 30
-    assert result.metadata["available_beds"] == pytest.approx(0.085 * 0.6)
+    assert result.metadata["icu_beds"] == pytest.approx(0.085 * 0.6)
+    assert result.metadata["config"]["population"]["n_individuals"] == 600
+    assert result.metadata["version"]
+    assert set(result.outcomes) >= {"deaths", "attack_rate", "r_initial", "generation_interval"}
+    assert result.outcomes["deaths"].shape == (3,)
 
 
 def test_seed_determines_everything():
@@ -94,3 +98,25 @@ def test_a_sweep_needs_at_least_one_variant():
 def test_worker_count_resolution(monkeypatch, requested, cpus, expected):
     monkeypatch.setattr("os.cpu_count", lambda: cpus)
     assert resolve_workers(requested) == expected
+
+
+def test_sweeps_over_structure_rebuild_the_town_and_keep_ints():
+    from pandemic_simulation.runner import run_sweep, sweep_values
+
+    scenario = get_scenario(0)
+    variants = sweep_values(scenario.configure(SMALL), "population.n_individuals", [300, 600])
+    assert [c.population.n_individuals for _, c in variants] == [300, 600]
+    assert isinstance(variants[0][1].population.n_individuals, int)
+    result = run_sweep(scenario, variants, {}, "population.n_individuals", n_runs=2, seed=1)
+    assert result.outcomes["attack_rate"].shape == (2, 2)
+    with pytest.raises(ValueError, match="at least one value"):
+        run_sweep(scenario, [], {}, "x")
+
+
+def test_sweep_uses_common_random_numbers():
+    from pandemic_simulation.runner import run_sweep, sweep_values
+
+    scenario = get_scenario(-1)
+    variants = sweep_values(scenario.configure(SMALL), "rates.house", [0.5, 0.5])
+    result = run_sweep(scenario, variants, {}, "rates.house", n_runs=3, seed=2)
+    np.testing.assert_array_equal(result.outcomes["deaths"][:, 0], result.outcomes["deaths"][:, 1])

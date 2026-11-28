@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import os
+import tomllib
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -78,35 +80,66 @@ class PopulationConfig:
 class DiseaseConfig:
     """Natural history of the disease.
 
-    Durations are counted in days from infection and drawn once per individual,
-    uniformly in ``[low, high)``.
+    Delays are drawn once per individual, uniformly in ``[low, high)`` days,
+    and counted from the day of infection unless stated otherwise. Sources and
+    caveats are listed in ``docs/MODEL.md``.
     """
 
-    #: Incubation: an infected individual becomes contagious once it is over.
-    #: 4.5 to 5.8 days, https://doi.org/10.7326/M20-0504
-    contagion_days: Bounds = Bounds(4, 6)
-    #: Day an individual may be hospitalised (symptom onset, 8.2 to 15.6 days, same source).
+    #: Infection to infectiousness. Incubation is ~5 days (Lauer et al. 2020) and
+    #: infectiousness starts ~2 days before symptoms (He et al. 2020).
+    latent_days: Bounds = Bounds(3, 6)
+    #: Infectiousness to symptom onset, for symptomatic cases (He et al. 2020).
+    presymptomatic_days: Bounds = Bounds(1, 3)
+    #: Infection to hospital admission, for severe cases.
     hospitalization_days: Bounds = Bounds(8, 16)
-    #: Day the outcome (death or recovery) is decided, https://doi.org/10.1002/jmv.25689
-    outcome_days: Bounds = Bounds(8, 31)
-    #: How long recovery protects against reinfection.
+    #: Hospital admission to death or discharge (Rees et al. 2020).
+    hospital_stay_days: Bounds = Bounds(5, 21)
+    #: Infection to recovery, for cases that are not hospitalised (end of infectiousness).
+    recovery_days: Bounds = Bounds(12, 18)
+    #: Recovery to loss of immunity.
     immunity_days: Bounds = Bounds(900, 1000)
-    #: Scales the age-specific infection fatality rate (used by variant studies).
+    #: Infectiousness of asymptomatic infections relative to symptomatic ones (Davies et al. 2020).
+    subclinical_infectiousness: float = 0.5
+    #: Probability that a symptomatic case self-isolates at symptom onset (Smith et al. 2021).
+    isolation_compliance: float = 0.43
+    #: Share of hospitalised patients who need intensive care (Salje et al. 2020).
+    icu_fraction: float = 0.19
+    #: Scales the age-specific infection fatality ratio (used by variant studies).
     mortality_multiplier: float = 1.0
-    #: Scales the age-specific hospitalisation and symptom rates.
+    #: Scales the age-specific hospitalisation ratio (used by variant studies).
     hospitalization_multiplier: float = 1.0
 
     def __post_init__(self) -> None:
-        for name in ("contagion_days", "hospitalization_days", "outcome_days", "immunity_days"):
+        for name in DELAYS:
             value = Bounds(*getattr(self, name))
             object.__setattr__(self, name, value)
             _check_bounds(name, value)
-        # A clock of 0 days would have run out before it is first checked.
-        for name in ("hospitalization_days", "outcome_days", "immunity_days"):
+        # These delays end with a transition checked at the end of each day:
+        # a delay of 0 days would be over before it is first checked.
+        for name in ("hospitalization_days", "hospital_stay_days", "recovery_days", "immunity_days"):
             if getattr(self, name).low < 1:
                 raise ConfigError(f"{name} must last at least one day, got {tuple(getattr(self, name))!r}")
+        _check_probability("subclinical_infectiousness", self.subclinical_infectiousness)
+        _check_probability("isolation_compliance", self.isolation_compliance)
+        _check_probability("icu_fraction", self.icu_fraction)
         _check_positive("mortality_multiplier", self.mortality_multiplier)
         _check_positive("hospitalization_multiplier", self.hospitalization_multiplier)
+
+    @property
+    def longest_infection(self) -> int:
+        """Upper bound on the number of days an infection can stay contagious."""
+        return int(max(self.recovery_days.high, self.hospitalization_days.high))
+
+
+#: The delay fields of :class:`DiseaseConfig`.
+DELAYS = (
+    "latent_days",
+    "presymptomatic_days",
+    "hospitalization_days",
+    "hospital_stay_days",
+    "recovery_days",
+    "immunity_days",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +236,7 @@ class SimulationConfig:
         _check_positive("icu_beds_per_1k", self.icu_beds_per_1k)
 
     @property
-    def available_beds(self) -> float:
+    def icu_beds(self) -> float:
         return self.icu_beds_per_1k * self.population.n_individuals / 1000.0
 
 
@@ -226,3 +259,78 @@ def with_overrides(config: Any, overrides: dict[str, Any]) -> Any:
     for head, sub in nested.items():
         direct[head] = with_overrides(getattr(config, head), sub)
     return dataclasses.replace(config, **direct)
+
+
+def parse_value(text: str) -> Any:
+    """Read a configuration value written on the command line.
+
+    ``true``/``false`` are booleans, ``3,6`` is a :class:`Bounds`, and numbers
+    are ints when they look like ints.
+    """
+    lowered = text.strip().lower()
+    if lowered in ("true", "false"):
+        return lowered == "true"
+    if "," in text:
+        parts = [p for p in text.split(",") if p.strip()]
+        if len(parts) != 2:
+            raise ConfigError(f"a range is written LOW,HIGH; got {text!r}")
+        return Bounds(float(parts[0]), float(parts[1]))
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        raise ConfigError(f"cannot read {text!r} as a number, a boolean or a LOW,HIGH range") from None
+
+
+def parse_assignments(assignments: list[str]) -> dict[str, Any]:
+    """``["rates.house=0.3", "disease.latent_days=3,6"]`` -> ``{path: value}``."""
+    overrides: dict[str, Any] = {}
+    for assignment in assignments:
+        path, sep, value = assignment.partition("=")
+        if not sep or not path.strip():
+            raise ConfigError(f"expected PATH=VALUE, got {assignment!r}")
+        overrides[path.strip()] = parse_value(value)
+    return overrides
+
+
+def load_overrides(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """Read a TOML experiment file into dotted-path overrides.
+
+    Tables map to nested configuration objects and two-element arrays to
+    :class:`Bounds`::
+
+        n_days = 240
+        initial_infections = 20
+
+        [population]
+        n_individuals = 20000
+
+        [disease]
+        latent_days = [3, 6]
+        isolation_compliance = 0.6
+
+        [rates]
+        house = 0.3
+    """
+    with open(path, "rb") as handle:
+        document = tomllib.load(handle)
+
+    overrides: dict[str, Any] = {}
+
+    def walk(table: dict[str, Any], prefix: str) -> None:
+        for key, value in table.items():
+            dotted = f"{prefix}{key}"
+            if isinstance(value, dict):
+                walk(value, dotted + ".")
+            elif isinstance(value, list):
+                if len(value) != 2:
+                    raise ConfigError(f"{dotted}: a range is written [low, high], got {value!r}")
+                overrides[dotted] = Bounds(float(value[0]), float(value[1]))
+            else:
+                overrides[dotted] = value
+
+    walk(document, "")
+    return overrides

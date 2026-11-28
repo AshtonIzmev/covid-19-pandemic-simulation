@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from pandemic_simulation._arrays import FloatArray
-from pandemic_simulation.results import EnsembleResult, SweepResult, sem
+from pandemic_simulation.results import EnsembleResult, SweepResult
 
 if TYPE_CHECKING:
     from matplotlib.axes import Axes
@@ -89,9 +89,9 @@ def plot_hospitalized(result: EnsembleResult) -> Figure:
     fig, axes = _figure()
     ax = axes[0, 0]
     _mean_with_error(ax, result, "hospitalized", COLORS["hospitalized"], "Hospitalised", bars=True)
-    beds = result.metadata.get("available_beds")
-    if beds is not None:
-        ax.axhline(beds, color=COLORS["accent"], linestyle="--", label="ICU capacity")
+    beds, share = result.metadata.get("icu_beds"), result.metadata.get("icu_fraction")
+    if beds is not None and share:
+        ax.axhline(beds / share, color=COLORS["accent"], linestyle="--", label="Intensive care saturated above")
     ax.set_title("Hospitalised patients (mean ± standard error)")
     ax.legend()
     return fig
@@ -128,37 +128,45 @@ def plot_examples(result: EnsembleResult) -> Figure:
     return fig
 
 
-def sliding_reproduction(result: EnsembleResult, window: int = 14) -> FloatArray:
-    """New cases over a sliding window divided by the peak contagious count in it, per run."""
-    if window > result.n_days:
-        raise ValueError(f"window ({window} days) is longer than the simulation ({result.n_days} days)")
-    new = np.lib.stride_tricks.sliding_window_view(result["new_cases"], window, axis=1).sum(axis=2)
-    peak = np.lib.stride_tricks.sliding_window_view(1 + result["contagious"], window, axis=1).max(axis=2)
-    ratio: FloatArray = new / peak
-    return ratio
-
-
-def _reproduction_axes(ax: Axes, values: FloatArray, label: str, offset: int = 0) -> None:
-    days = np.arange(values.shape[1]) + offset
-    mean, err = values.mean(axis=0), sem(values)
-    ax.plot(days, mean, color=COLORS["healthy"], label=label)
-    ax.fill_between(days, mean - err, mean + err, color=COLORS["healthy"], alpha=0.25, linewidth=0)
-    ax.axhline(1.0, color=COLORS["accent"], label="Equilibrium")
-    ax.set(xlabel=DAY_LABEL, ylabel=label, title="Reproduction number")
-    ax.legend()
-
-
-def plot_r_daily(result: EnsembleResult) -> Figure:
+def plot_reproduction(result: EnsembleResult) -> Figure:
+    """Case reproduction number of each day's infection cohort, from the transmission tree."""
     fig, axes = _figure()
-    _reproduction_axes(axes[0, 0], result["r_daily"], "Daily new cases per contagious individual")
+    ax = axes[0, 0]
+    days = np.arange(result.n_days)
+    low, high = result.band("r_effective")
+    ax.fill_between(days, low, high, color=COLORS["healthy"], alpha=0.2, linewidth=0, label="95% of runs")
+    ax.plot(days, result.mean("r_effective"), ".-", markersize=4, color=COLORS["healthy"], label="Mean over runs")
+    ax.axhline(1.0, color=COLORS["accent"], label="Epidemic threshold")
+    initial = result.summary().get("r_initial")
+    title = "Reproduction number of each day's infections"
+    if initial is not None and initial.n:
+        title += f" — initial R {initial.mean:.2f} [{initial.low:.2f}, {initial.high:.2f}]"
+    ax.set(xlim=(0, result.n_days - 1), xlabel="Day of infection", ylabel="Secondary infections per case", title=title)
+    ax.legend()
     return fig
 
 
-def plot_r_sliding(result: EnsembleResult, window: int = 14) -> Figure:
+PLACE_LABELS = {
+    "infections_house": "Home",
+    "infections_transport": "Transport",
+    "infections_work": "Work",
+    "infections_store": "Stores",
+    "infections_other": "Imported or deliberate",
+}
+PLACE_COLORS = ["#3F88C5", "#E09F3E", "#9E2A2B", "#540B0E", "#808080"]
+
+
+def plot_places(result: EnsembleResult) -> Figure:
+    """Where infections happen, day by day (mean over runs)."""
     fig, axes = _figure()
-    window = min(window, result.n_days)
-    values = sliding_reproduction(result, window)
-    _reproduction_axes(axes[0, 0], values, f"{window}-day sliding reproduction number", offset=window - 1)
+    ax = axes[0, 0]
+    means = [result.mean(name) for name in PLACE_LABELS]
+    totals = np.array([m.sum() for m in means])
+    shares = 100 * totals / max(totals.sum(), 1)
+    labels = [f"{label} ({share:.0f}%)" for label, share in zip(PLACE_LABELS.values(), shares, strict=True)]
+    ax.stackplot(np.arange(result.n_days), *means, labels=labels, colors=PLACE_COLORS, alpha=0.9)
+    ax.set(xlim=(0, result.n_days - 1), xlabel=DAY_LABEL, ylabel="New infections", title="Where infections happen")
+    ax.legend(loc="upper right")
     return fig
 
 
@@ -169,20 +177,21 @@ def plot_lockdown(result: EnsembleResult) -> Figure:
     return fig
 
 
-def plot_variants(result: SweepResult) -> Figure:
+def plot_sweep(result: SweepResult, outcome: str = "deaths") -> Figure:
+    """An outcome as a function of the swept parameter: mean and 95% range across runs."""
+    from pandemic_simulation.analysis import OUTCOME_LABELS
+
+    estimates = result.summary()[outcome]
+    mean = np.array([e.mean for e in estimates])
+    low = np.array([e.low for e in estimates])
+    high = np.array([e.high for e in estimates])
     fig, axes = _figure()
     ax = axes[0, 0]
-    positions = np.arange(result.values.size)
-    ax.bar(
-        positions,
-        result.deaths.mean(axis=0),
-        yerr=sem(result.deaths),
-        color=COLORS["new_cases"],
-        alpha=0.6,
-        ecolor="#808080",
-    )
-    ax.set_xticks(positions, [f"{v:.2f}" for v in result.values])
-    ax.set(xlabel=result.parameter.capitalize(), ylabel="Total deaths", title="Death toll by virus variant")
+    ax.fill_between(result.values, low, high, color=COLORS["new_cases"], alpha=0.25, linewidth=0, label="95% of runs")
+    ax.plot(result.values, mean, "o-", color=COLORS["new_cases"], label="Mean over runs")
+    label = OUTCOME_LABELS[outcome]
+    ax.set(xlabel=result.parameter, ylabel=label, title=f"{label} as a function of {result.parameter}")
+    ax.legend()
     return fig
 
 
@@ -194,11 +203,11 @@ ENSEMBLE_PLOTS: dict[str, EnsemblePlot] = {
     "hospitalized": plot_hospitalized,
     "summary": plot_summary,
     "examples": plot_examples,
-    "r-daily": plot_r_daily,
-    "r-sliding": plot_r_sliding,
+    "reproduction": plot_reproduction,
+    "places": plot_places,
     "lockdown": plot_lockdown,
 }
-SWEEP_PLOTS = {"variants": plot_variants}
+SWEEP_PLOTS: dict[str, Callable[..., Figure]] = {"sweep": plot_sweep}
 
 #: Names accepted by earlier versions of the command line.
 LEGACY_NAMES = {
@@ -206,10 +215,10 @@ LEGACY_NAMES = {
     "hos": "hospitalized",
     "sum": "summary",
     "ex": "examples",
-    "R0d": "r-daily",
-    "R0": "r-sliding",
+    "R0": "reproduction",
     "loc": "lockdown",
-    "metasimu": "variants",
+    "metasimu": "sweep",
+    "variants": "sweep",
 }
 
 
@@ -241,17 +250,27 @@ def render(fig: Figure, output_dir: Path | None, filename: str) -> Path | None:
     return path
 
 
-def draw(result: EnsembleResult | SweepResult, charts: Sequence[str], output_dir: Path | None) -> list[Path | None]:
-    """Draw the requested charts for a result; charts that do not apply to it raise ``ValueError``."""
+def draw(
+    result: EnsembleResult | SweepResult,
+    charts: Sequence[str],
+    output_dir: Path | None,
+    *,
+    outcome: str = "deaths",
+) -> list[Path | None]:
+    """Draw the requested charts for a result; charts that do not apply to it raise ``ValueError``.
+
+    ``outcome`` selects what a sweep chart shows.
+    """
     outputs = []
     for chart in dict.fromkeys(resolve_chart(c) for c in charts):
         if isinstance(result, SweepResult):
             if chart not in SWEEP_PLOTS:
-                raise ValueError(f"chart {chart!r} needs daily series; variant sweeps only offer {list(SWEEP_PLOTS)}")
-            fig = SWEEP_PLOTS[chart](result)
+                raise ValueError(f"chart {chart!r} needs daily series; sweeps only offer {list(SWEEP_PLOTS)}")
+            if outcome not in result.outcomes:
+                raise ValueError(f"unknown outcome {outcome!r}, choose from {list(result.outcomes)}")
+            outputs.append(render(plot_sweep(result, outcome), output_dir, f"{result.scenario}-{chart}-{outcome}"))
         else:
             if chart not in ENSEMBLE_PLOTS:
-                raise ValueError(f"chart {chart!r} only applies to variant sweeps")
-            fig = ENSEMBLE_PLOTS[chart](result)
-        outputs.append(render(fig, output_dir, f"{result.scenario}-{chart}"))
+                raise ValueError(f"chart {chart!r} only applies to sweeps")
+            outputs.append(render(ENSEMBLE_PLOTS[chart](result), output_dir, f"{result.scenario}-{chart}"))
     return outputs

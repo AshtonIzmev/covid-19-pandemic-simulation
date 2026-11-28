@@ -10,6 +10,9 @@ from pandemic_simulation.config import (
     DiseaseConfig,
     PopulationConfig,
     SimulationConfig,
+    load_overrides,
+    parse_assignments,
+    parse_value,
     with_overrides,
 )
 
@@ -24,10 +27,13 @@ class TestValidation:
             (lambda: PopulationConfig(store_choices=0), "store_choices"),
             (lambda: ContactRates(house=1.2), "house"),
             (lambda: ContactRates(remote_work=-0.1), "remote_work"),
-            (lambda: DiseaseConfig(outcome_days=(10, 5)), "outcome_days"),
-            (lambda: DiseaseConfig(contagion_days=(-1, 5)), "contagion_days"),
+            (lambda: DiseaseConfig(recovery_days=(10, 5)), "recovery_days"),
+            (lambda: DiseaseConfig(latent_days=(-1, 5)), "latent_days"),
             (lambda: DiseaseConfig(immunity_days=(0, 5)), "immunity_days"),
-            (lambda: DiseaseConfig(outcome_days=(0.5, 3)), "outcome_days"),
+            (lambda: DiseaseConfig(hospital_stay_days=(0.5, 3)), "hospital_stay_days"),
+            (lambda: DiseaseConfig(isolation_compliance=1.5), "isolation_compliance"),
+            (lambda: DiseaseConfig(icu_fraction=-0.1), "icu_fraction"),
+            (lambda: DiseaseConfig(subclinical_infectiousness=2), "subclinical_infectiousness"),
             (lambda: DiseaseConfig(hospitalization_days=(0, 3)), "hospitalization_days"),
             (lambda: DiseaseConfig(mortality_multiplier=0), "mortality_multiplier"),
             (lambda: SimulationConfig(n_days=0), "n_days"),
@@ -41,7 +47,7 @@ class TestValidation:
             factory()
 
     def test_bounds_given_as_tuples_are_normalised(self):
-        assert DiseaseConfig(outcome_days=(3, 9)).outcome_days == Bounds(3, 9)
+        assert DiseaseConfig(recovery_days=(3, 9)).recovery_days == Bounds(3, 9)
 
     def test_configs_are_immutable(self):
         with pytest.raises(dataclasses.FrozenInstanceError):
@@ -49,7 +55,11 @@ class TestValidation:
 
     def test_available_beds_scale_with_population(self):
         config = SimulationConfig(population=PopulationConfig(n_individuals=20_000), icu_beds_per_1k=0.5)
-        assert config.available_beds == pytest.approx(10.0)
+        assert config.icu_beds == pytest.approx(10.0)
+
+    def test_longest_infection_bounds_the_contagious_period(self):
+        disease = DiseaseConfig(recovery_days=(10, 20), hospitalization_days=(8, 25))
+        assert disease.longest_infection == 25
 
 
 class TestContactRates:
@@ -95,3 +105,41 @@ class TestOverrides:
         # A large seed count is only valid together with a large population.
         config = with_overrides(SimulationConfig(), {"population.n_individuals": 10_000, "initial_infections": 5000})
         assert config.initial_infections == 5000
+
+
+class TestParsing:
+    @pytest.mark.parametrize(
+        ("text", "value"),
+        [("3", 3), ("0.25", 0.25), ("true", True), ("False", False), ("3,6", Bounds(3.0, 6.0)), ("1e-3", 0.001)],
+    )
+    def test_command_line_values(self, text, value):
+        assert parse_value(text) == value
+
+    @pytest.mark.parametrize("text", ["abc", "1,2,3"])
+    def test_unreadable_values(self, text):
+        with pytest.raises(ConfigError):
+            parse_value(text)
+
+    def test_assignments(self):
+        assert parse_assignments(["rates.house=0.3", " disease.latent_days = 2,4"]) == {
+            "rates.house": 0.3,
+            "disease.latent_days": Bounds(2.0, 4.0),
+        }
+        with pytest.raises(ConfigError, match="PATH=VALUE"):
+            parse_assignments(["rates.house"])
+
+    def test_experiment_files_map_tables_to_nested_fields(self, tmp_path):
+        path = tmp_path / "experiment.toml"
+        path.write_text(
+            "n_days = 90\n[population]\nn_individuals = 500\n[disease]\nlatent_days = [2, 4]\n", encoding="utf-8"
+        )
+        overrides = load_overrides(path)
+        assert overrides == {"n_days": 90, "population.n_individuals": 500, "disease.latent_days": Bounds(2.0, 4.0)}
+        config = with_overrides(SimulationConfig(), overrides)
+        assert config.disease.latent_days == Bounds(2, 4)
+
+    def test_experiment_file_ranges_have_two_ends(self, tmp_path):
+        path = tmp_path / "bad.toml"
+        path.write_text("[disease]\nlatent_days = [2, 4, 6]\n", encoding="utf-8")
+        with pytest.raises(ConfigError, match=r"disease\.latent_days"):
+            load_overrides(path)

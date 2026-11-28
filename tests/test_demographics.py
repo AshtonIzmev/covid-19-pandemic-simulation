@@ -50,8 +50,8 @@ def test_every_age_in_a_band_is_reachable(rng):
 
 def test_rates_are_looked_up_by_decade_and_capped():
     ages = np.array([0, 9, 10, 55, 79, 80, 104])
-    rates = demo.rate_by_age(demo.MORTALITY_BY_DECADE, ages)
-    expected = demo.MORTALITY_BY_DECADE[[0, 0, 1, 5, 7, 8, 8]]
+    rates = demo.rate_by_age(demo.INFECTION_FATALITY_BY_DECADE, ages)
+    expected = demo.INFECTION_FATALITY_BY_DECADE[[0, 0, 1, 5, 7, 8, 8]]
     np.testing.assert_array_equal(rates, expected)
 
 
@@ -67,3 +67,11 @@ def test_workplaces_cluster_downtown(rng):
     assert values.min() >= 0
     assert values.max() <= 1
     assert np.mean(np.abs(values - 0.5) < 0.1) > 0.5
+
+
+def test_clinical_ratios_are_consistent():
+    # Every hospitalised case is symptomatic, and deaths do not exceed hospitalisations
+    # (except for the 0-9 band, where the published IFR is negligible and not modelled).
+    assert (demo.HOSPITALIZATION_BY_DECADE <= demo.SYMPTOMATIC_BY_DECADE).all()
+    assert (demo.INFECTION_FATALITY_BY_DECADE[1:] <= demo.HOSPITALIZATION_BY_DECADE[1:]).all()
+    assert (np.diff(demo.INFECTION_FATALITY_BY_DECADE) > 0).all()  # fatality grows with age

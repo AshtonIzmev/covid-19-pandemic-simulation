@@ -23,6 +23,8 @@ from pandemic_simulation import demographics as demo
 from pandemic_simulation.config import ContactRates
 from pandemic_simulation.engine import Policy
 from pandemic_simulation.policies import ImportedCases
+from pandemic_simulation.results import PLACE_SERIES
+from pandemic_simulation.state import Status
 
 from helpers import NO_CONTACT, H, I, make_population, make_state
 
@@ -53,26 +55,41 @@ def test_independent_infectors_combine_their_risk():
     assert infected / n_houses == pytest.approx(expected, abs=binomial_tolerance(expected, n_houses))
 
 
-def test_infection_fatality_rate_matches_the_age_table():
-    """Infect everyone with ample ICU capacity: deaths per decade of age must match the input table."""
+def _everyone_infected(n=60_000, seed=0):
+    """Infect the whole town on day 0, without transmission or ICU shortage."""
     config = SimulationConfig(
-        population=PopulationConfig(n_individuals=60_000),
+        population=PopulationConfig(n_individuals=n),
         rates=ContactRates(remote_work=1.0, house=0.0, work=0.0, store=0.0, transport=0.0),
-        n_days=40,  # outcomes are decided by day 31
-        initial_infections=60_000,
+        n_days=45,  # every hospital stay is over by day 37
+        initial_infections=n,
         icu_beds_per_1k=1e6,
     )
-    pop = build_population(config.population, np.random.default_rng(0))
-    run = simulate(pop, config, Policy(), np.random.default_rng(1), record_history=True)
-    dead = run.history[-1] == 3
+    pop = build_population(config.population, np.random.default_rng(seed))
+    return pop, simulate(pop, config, Policy(), np.random.default_rng(seed + 1), record_history=True)
+
+
+@pytest.fixture(scope="module")
+def everyone_infected():
+    return _everyone_infected()
+
+
+@pytest.mark.parametrize(
+    ("status", "table"),
+    [(Status.DEAD, demo.INFECTION_FATALITY_BY_DECADE), (Status.HOSPITALIZED, demo.HOSPITALIZATION_BY_DECADE)],
+)
+def test_deaths_and_hospitalisations_by_age_match_the_published_ratios(everyone_infected, status, table):
+    """With everyone infected and ample intensive care, the share of each decade of age that is
+    hospitalised (or dies) must reproduce the input tables (Verity et al. 2020)."""
+    pop, run = everyone_infected
+    ever = (run.history == status).any(axis=0)
     decade = np.minimum(pop.age // 10, 8)
-    for d in range(9):
+    for d in range(1, 9):  # 0-9: the published IFR (0.0016%) is too small to model
         members = decade == d
         n = int(members.sum())
         if n < 300:
             continue
-        expected = demo.MORTALITY_BY_DECADE[d]
-        assert dead[members].mean() == pytest.approx(expected, abs=binomial_tolerance(expected, n) + 1e-9), d
+        expected = table[d]
+        assert ever[members].mean() == pytest.approx(expected, abs=binomial_tolerance(expected, n) + 1e-9), d
 
 
 def test_no_transmission_means_no_new_cases(town):
@@ -94,10 +111,32 @@ def test_every_infection_is_accounted_for(town):
     assert town.n_individuals - run.series["healthy"][-1] == run.series["new_cases"].sum()
 
 
-def test_daily_reproduction_proxy_is_new_cases_per_contagious_individual(town):
-    config = SimulationConfig(population=town.config, initial_infections=30, n_days=60)
-    run = simulate(town, config, Policy(), np.random.default_rng(5))
-    np.testing.assert_allclose(run.series["r_daily"], run.series["new_cases"] / (1 + run.series["contagious"]))
+def test_reproduction_number_is_the_mean_offspring_of_each_days_infections(town):
+    config = SimulationConfig(population=town.config, initial_infections=30, n_days=90)
+    run = simulate(town, config, Policy(), np.random.default_rng(5), record_transmissions=True)
+    log = run.transmissions
+    offspring = np.bincount(log["source_episode"][log["source_episode"] >= 0], minlength=log["day"].size)
+    censor = config.disease.longest_infection
+    for day in range(config.n_days):
+        cohort = log["day"] == day
+        expected = offspring[cohort].mean() if cohort.any() and day < config.n_days - censor else np.nan
+        np.testing.assert_allclose(run.series["r_effective"][day], expected, equal_nan=True)
+
+
+def test_infections_by_place_add_up_to_new_cases(town):
+    config = SimulationConfig(population=town.config, initial_infections=30, n_days=90)
+    run = simulate(town, config, ImportedCases(per_day=1), np.random.default_rng(6))
+    by_place = sum(run.series[name] for name in PLACE_SERIES)
+    np.testing.assert_array_equal(by_place, run.series["new_cases"])
+
+
+def test_emergent_generation_interval_matches_published_estimates():
+    """Nothing in the model sets the generation interval directly: it emerges from the
+    latent period, isolation and contact patterns. Estimates for SARS-CoV-2 are around
+    5 days (e.g. Ferretti et al. 2020, Science: mean 5.0 days)."""
+    scenario = get_scenario(-1)
+    result = run_scenario(scenario, scenario.configure({"population.n_individuals": 3000, "n_days": 90}), {}, n_runs=4)
+    assert 4.0 < result.summary()["generation_interval"].mean < 7.0
 
 
 def test_full_lockdown_still_lets_the_virus_spread_at_home():

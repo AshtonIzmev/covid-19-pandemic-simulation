@@ -46,9 +46,9 @@ class Population:
     age: IntArray
     is_adult: BoolArray  #: the first two members of every household
     behavior: FloatArray  #: lockdown compliance, > 1 is riskier
-    mortality_rate: FloatArray
-    hospitalization_rate: FloatArray
-    symptom_rate: FloatArray
+    infection_fatality: FloatArray  #: probability that an infection is fatal
+    hospitalization_risk: FloatArray  #: probability that an infection needs hospital care
+    symptomatic_fraction: FloatArray  #: probability that an infection is symptomatic
 
     # Work: every adult works
     workplace_of: IntArray  #: (n,) workplace, or -1
@@ -141,9 +141,9 @@ def build_population(config: PopulationConfig, rng: np.random.Generator) -> Popu
         age=age,
         is_adult=is_adult,
         behavior=behavior,
-        mortality_rate=demo.rate_by_age(demo.MORTALITY_BY_DECADE, age),
-        hospitalization_rate=demo.rate_by_age(demo.HOSPITALIZATION_BY_DECADE, age),
-        symptom_rate=demo.rate_by_age(demo.SYMPTOM_BY_DECADE, age),
+        infection_fatality=demo.rate_by_age(demo.INFECTION_FATALITY_BY_DECADE, age),
+        hospitalization_risk=demo.rate_by_age(demo.HOSPITALIZATION_BY_DECADE, age),
+        symptomatic_fraction=demo.rate_by_age(demo.SYMPTOMATIC_BY_DECADE, age),
         workplace_of=workplace_of,
         workplace_indptr=workplace_indptr,
         workplace_members=workplace_members,

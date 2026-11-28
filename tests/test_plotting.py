@@ -1,5 +1,4 @@
 import matplotlib.pyplot as plt
-import numpy as np
 import pytest
 
 from pandemic_simulation import get_scenario, run_scenario
@@ -28,16 +27,22 @@ def test_every_ensemble_chart_renders_to_a_png(ensemble, chart, tmp_path):
     assert path.stat().st_size > 1000
 
 
-def test_variant_chart_renders(sweep, tmp_path):
-    [path] = pl.draw(sweep, ["variants"], tmp_path)
-    assert path.name == "variants-variants.png"
+@pytest.mark.parametrize("outcome", ["deaths", "attack_rate", "r_initial"])
+def test_sweep_chart_renders_the_chosen_outcome(sweep, tmp_path, outcome):
+    [path] = pl.draw(sweep, ["sweep"], tmp_path, outcome=outcome)
+    assert path.name == f"variants-sweep-{outcome}.png"
+
+
+def test_sweep_chart_rejects_unknown_outcomes(sweep, tmp_path):
+    with pytest.raises(ValueError, match="unknown outcome"):
+        pl.draw(sweep, ["sweep"], tmp_path, outcome="happiness")
 
 
 def test_charts_must_fit_the_result(ensemble, sweep, tmp_path):
-    with pytest.raises(ValueError, match="variant sweeps only offer"):
+    with pytest.raises(ValueError, match="sweeps only offer"):
         pl.draw(sweep, ["population"], tmp_path)
-    with pytest.raises(ValueError, match="only applies to variant sweeps"):
-        pl.draw(ensemble, ["variants"], tmp_path)
+    with pytest.raises(ValueError, match="only applies to sweeps"):
+        pl.draw(ensemble, ["sweep"], tmp_path)
 
 
 def test_duplicate_requests_are_drawn_once(ensemble, tmp_path):
@@ -50,13 +55,15 @@ def test_duplicate_requests_are_drawn_once(ensemble, tmp_path):
         ("population", "population"),
         ("pop", "population"),
         ("summ", "summary"),
-        ("R0d", "r-daily"),
-        ("R0", "r-sliding"),
+        ("R0d", "reproduction"),
+        ("R0", "reproduction"),
         ("exa", "examples"),
-        ("metasimu", "variants"),
+        ("metasimu", "sweep"),
+        ("variants", "sweep"),
         ("lock", "lockdown"),
         ("hosp", "hospitalized"),
-        ("r-s", "r-sliding"),
+        ("rep", "reproduction"),
+        ("pla", "places"),
     ],
 )
 def test_chart_names_accept_prefixes_and_legacy_names(name, expected):
@@ -83,22 +90,26 @@ def test_representative_runs_span_the_death_range(ensemble):
     assert deaths[runs[-1]] == deaths.max()
 
 
-def test_sliding_reproduction_window(ensemble):
-    values = pl.sliding_reproduction(ensemble, window=5)
-    assert values.shape == (4, 16)
-    expected = ensemble["new_cases"][0, :5].sum() / (1 + ensemble["contagious"][0, :5]).max()
-    assert values[0, 0] == pytest.approx(expected)
-    with pytest.raises(ValueError, match="longer than the simulation"):
-        pl.sliding_reproduction(ensemble, window=50)
+def test_reproduction_chart_reports_the_initial_reproduction_number(ensemble):
+    fig = pl.plot_reproduction(ensemble)
+    assert "initial R" in fig.axes[0].get_title()
 
 
-def test_sliding_chart_names_the_window_it_used(ensemble):
-    fig = pl.plot_r_sliding(ensemble, window=30)  # longer than the 20 simulated days
-    assert fig.axes[0].get_ylabel() == "20-day sliding reproduction number"
+def test_places_chart_shows_the_share_of_each_place(ensemble):
+    fig = pl.plot_places(ensemble)
+    labels = [t.get_text() for t in fig.axes[0].get_legend().get_texts()]
+    assert labels[0].startswith("Home (")
+    shares = [float(label.split("(")[1].rstrip("%)")) for label in labels]
+    assert sum(shares) == pytest.approx(100, abs=3)
 
 
 def test_examples_grid_adapts_to_few_runs(ensemble, tmp_path):
-    single = type(ensemble)(ensemble.scenario, {k: v[:1] for k, v in ensemble.series.items()}, {}, ensemble.metadata)
+    single = type(ensemble)(
+        ensemble.scenario,
+        series={k: v[:1] for k, v in ensemble.series.items()},
+        outcomes={k: v[:1] for k, v in ensemble.outcomes.items()},
+        metadata=ensemble.metadata,
+    )
     fig = pl.plot_examples(single)
     assert sum(ax.get_visible() for ax in fig.axes) == 1
-    assert np.isfinite(pl.sliding_reproduction(single, 5)).all()
+    assert pl.plot_reproduction(single) is not None

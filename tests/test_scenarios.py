@@ -110,7 +110,7 @@ class TestVariants:
         assert [label for label, _ in variants] == [0.25, 1.0]
         deadly = variants[0][1]
         assert deadly.disease.mortality_multiplier == 0.25
-        assert deadly.disease.outcome_days == Bounds(8 / 0.25, 31 / 0.25)
+        assert deadly.disease.hospital_stay_days == Bounds(5 / 0.25, 21 / 0.25)
         assert deadly.rates == base.rates
 
     def test_contagious_variants_scale_every_place_but_stay_probabilities(self):

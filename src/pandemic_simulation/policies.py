@@ -9,7 +9,7 @@ import numpy as np
 
 from pandemic_simulation.config import ContactRates
 from pandemic_simulation.engine import DayContext, Policy
-from pandemic_simulation.state import Status
+from pandemic_simulation.state import Place, Status
 
 #: Daily share of the population vaccinated in Morocco in early 2021.
 MOROCCAN_DAILY_VACCINATION_RATE = 0.00428
@@ -80,7 +80,7 @@ class YoyoLockdown(Policy):
             ctx.rates = ctx.rates.soften()
         elif (
             settled
-            and ctx.new_cases_today >= ctx.config.available_beds * self.bed_factor
+            and ctx.new_cases_today >= ctx.config.icu_beds * self.bed_factor
             and ctx.rates.lockdown_strength < self.max_strength
         ):
             self._since_change = 0
@@ -146,7 +146,8 @@ class ImportedCases(Policy):
     def after_day(self, ctx: DayContext) -> None:
         healthy = np.flatnonzero(ctx.state.status == Status.HEALTHY)
         if healthy.size:
-            ctx.state.infect(ctx.rng.choice(healthy, size=min(self.per_day, healthy.size), replace=False))
+            chosen = ctx.rng.choice(healthy, size=min(self.per_day, healthy.size), replace=False)
+            ctx.state.infect(chosen, ctx.rng, Place.IMPORTED)
 
 
 #: Contact rates under full lockdown and back to normal life (scenarios 7 and 8).
@@ -156,7 +157,7 @@ NORMAL_LIFE = ContactRates(remote_work=0.58, store_preference=0.30, house=0.5, w
 
 @dataclass(eq=False)
 class ProgressiveUnlock(Policy):
-    """Lift the lockdown in steps while hospitals are empty; optionally step back when they fill up.
+    """Lift the lockdown in steps while hospitals are empty; optionally step back once intensive care is saturated.
 
     Contact rates are interpolated between ``confined`` and ``normal``. The
     reported lockdown level is ``1 - progress``.
@@ -180,7 +181,7 @@ class ProgressiveUnlock(Policy):
         if ctx.hospitalized == 0:
             self._since_change = 0
             self.progress = min(1.0, self.progress + self.step)
-        elif self.relock and ctx.hospitalized >= ctx.config.available_beds:
+        elif self.relock and ctx.icu_demand >= ctx.config.icu_beds:
             self._since_change = 0
             self.progress = max(0.0, self.progress - self.step)
 
@@ -204,6 +205,7 @@ class VolunteerInfection(Policy):
         eligible = np.flatnonzero((ctx.state.status == Status.HEALTHY) & pop.is_adult & (pop.age <= self.max_age))
         n = min(eligible.size, pop.n_individuals // 1000)
         volunteers = ctx.rng.choice(eligible, size=n, replace=False)
+        ctx.state.infect(volunteers, ctx.rng, Place.VOLUNTEER)
         ctx.state.status[volunteers] = Status.ISOLATED
         ctx.record("volunteers", n)
 
@@ -231,5 +233,5 @@ class ElderlyFirstVaccination(Policy):
         if n <= 0:
             return 0
         oldest_first = healthy[np.argsort(-ctx.population.age[healthy], kind="stable")]
-        ctx.state.status[oldest_first[:n]] = Status.IMMUNE
+        ctx.state.immunize(oldest_first[:n])
         return n

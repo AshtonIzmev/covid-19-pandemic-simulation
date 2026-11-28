@@ -10,31 +10,18 @@ import numpy as np
 
 from pandemic_simulation._arrays import FloatArray, IntArray
 
-# Age-specific rates, indexed by decade of age (index 8 covers 80 and over).
+# Age-specific clinical ratios, indexed by decade of age (index 8 covers 80 and
+# over). Point estimates transcribed from the publications; see docs/MODEL.md.
 
-#: Probability that an infection is fatal.
-#: https://www.worldometers.info/coronavirus/coronavirus-age-sex-demographics/
-MORTALITY_BY_DECADE = np.array([0.0, 0.02, 0.02, 0.02, 0.04, 0.013, 0.036, 0.08, 0.148])
+#: Infection fatality ratio: Verity et al. (2020), Lancet Infect Dis 20(6):669-677, Table 1.
+INFECTION_FATALITY_BY_DECADE = np.array([0.00161, 0.00695, 0.0309, 0.0844, 0.161, 0.595, 1.93, 4.28, 7.80]) / 100
 
-#: Probability that an infection leads to hospitalisation.
-#: https://gis.cdc.gov/grasp/COVIDNet/COVID19_5.html
-HOSPITALIZATION_BY_DECADE = np.array([0.03, 0.01, 0.025, 0.025, 0.025, 0.074, 0.122, 0.158, 0.172])
+#: Share of infections that are hospitalised: Verity et al. (2020), Table 1.
+HOSPITALIZATION_BY_DECADE = np.array([0.0, 0.0408, 1.04, 3.43, 4.25, 8.16, 11.8, 16.6, 18.4]) / 100
 
-#: Probability of symptoms severe enough to self-isolate: the clinical rate from
-#: https://arxiv.org/pdf/2006.08471.pdf times an "adoption rate" that grows with age.
-SYMPTOM_BY_DECADE = np.array(
-    [
-        0.1809 * 0.0,
-        0.1809 * 0.05,
-        0.2241 * 0.1,
-        0.2241 * 0.15,
-        0.3054 * 0.2,
-        0.3054 * 0.25,
-        0.3546 * 0.35,
-        0.3546 * 0.35,
-        0.6456 * 0.4,
-    ]
-)
+#: Share of infections that are symptomatic (clinical fraction): Davies et al. (2020),
+#: Nat Med 26:1205-1211, posterior means by decade (70+ applied to 80+).
+SYMPTOMATIC_BY_DECADE = np.array([0.29, 0.21, 0.27, 0.33, 0.40, 0.49, 0.63, 0.69, 0.69])
 
 #: Moroccan age pyramid as (lowest age, highest age, population).
 #: https://www.populationpyramid.net/morocco/2019/

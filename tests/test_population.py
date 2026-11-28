@@ -35,7 +35,8 @@ class TestHouseholds:
     def test_age_specific_rates_match_the_tables(self, town):
         from pandemic_simulation import demographics as demo
 
-        np.testing.assert_array_equal(town.mortality_rate, demo.rate_by_age(demo.MORTALITY_BY_DECADE, town.age))
+        expected = demo.rate_by_age(demo.INFECTION_FATALITY_BY_DECADE, town.age)
+        np.testing.assert_array_equal(town.infection_fatality, expected)
 
 
 class TestWork:

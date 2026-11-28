@@ -171,9 +171,12 @@ def _variant_sweep(
             d,
             mortality_multiplier=m,
             hospitalization_multiplier=h,
-            outcome_days=Bounds(d.outcome_days.low / m, d.outcome_days.high / m),
-            hospitalization_days=Bounds(d.hospitalization_days.low / h, d.hospitalization_days.high / h),
-            immunity_days=Bounds(int(d.immunity_days.low / i), int(d.immunity_days.high / i)),
+            # A deadlier variant also kills faster.
+            hospital_stay_days=Bounds(max(1.0, d.hospital_stay_days.low / m), max(1.0, d.hospital_stay_days.high / m)),
+            hospitalization_days=Bounds(
+                max(1.0, d.hospitalization_days.low / h), max(1.0, d.hospitalization_days.high / h)
+            ),
+            immunity_days=Bounds(max(1, int(d.immunity_days.low / i)), max(1, int(d.immunity_days.high / i))),
         )
         variants.append((label, dataclasses.replace(base, rates=rates, disease=disease)))
     return variants
