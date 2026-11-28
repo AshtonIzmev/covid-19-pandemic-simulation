@@ -1,5 +1,114 @@
 # Changelog
 
+## 1.0.0 — Typed, vectorised rewrite
+
+The simulator is now the `pandemic_simulation` package: typed frozen
+configuration, a vectorised numpy engine, scenarios expressed as policies on
+a single day loop, and a `pandemic-sim` command line. See
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
+[docs/MODEL.md](docs/MODEL.md) for the model specification.
+
+### Results that change
+
+Every published figure was produced by 0.x and **will not reproduce** with
+this version. Four model bugs were fixed, in decreasing order of impact:
+
+- **Ages were not drawn from the age pyramid.** The sampler drew a fresh
+  random number for every age band it inspected, which strongly favours the
+  first bands: 0.2% of adults were 60 or older instead of 17.6%, and the
+  mean adult age was 33 instead of 43. Simulated death tolls were too low
+  across the board.
+- **More contagious contacts made a place safer.** The infection
+  probability of a place was `p × product of the infectors' behaviours`;
+  with behaviours below 1, a second infector *lowered* the risk. Exposures
+  now combine independently: `1 − ∏(1 − pᵢ)`. A single infector gives the
+  same probability as before.
+- **People working from home caught the virus on public transport.** A
+  contagious commuter now meets up to `transport_contact_cap` of their usual
+  fellow commuters *among those commuting that day*. Whether a worker
+  commutes is decided once per day for both transport and work (it used to
+  be two independent draws).
+- **Hospitalised patients went shopping.** They no longer do.
+
+Smaller changes:
+
+- All disease delays count from the day of infection. An incubation of `d`
+  days used to make people contagious on day `t + d + 1`, one day later than
+  the hospitalisation and outcome delays implied.
+- Immunity lasts its full configured duration. Recoveries used to lose a
+  day, so a one-day immunity gave none.
+- Hospitalisation and outcome delays must be at least one day. Shorter
+  delays used to mean the event never happened.
+- The vaccination campaign immunises the last healthy people when fewer
+  remain than the daily quota. It used to stop altogether.
+- Variant kind `HM` raises hospitalisation while lowering mortality. It used
+  to be a duplicate of `MH`.
+- Ages are uniform over a whole five-year band (24, 29, … were never drawn).
+- Rogue neighbourhoods pick distinct blocks.
+- A worker's commuting contacts no longer include themselves.
+- Outside transmission in scenario 3 is capped at probability 1.
+
+**How these were checked.** Before the 0.x code was removed, both engines
+ran the same scenarios (5,000 individuals, 150 days, 12 runs). With the old
+combination rule and the old age sampler temporarily re-introduced, the new
+engine reproduced 0.3.0 (scenario −1: 139 ± 15 deaths vs 149 ± 15;
+scenario 9: 45 ± 7 vs 46 ± 7), and the remaining differences came from the
+transport fix. With every fix of this release, scenario −1 kills 212 ± 13
+people and scenario 9 kills 90 ± 13 (0.3.0: 149 ± 15 and 46 ± 7).
+
+### Breaking changes
+
+- Python 3.11 or newer.
+- One entry point, `pandemic-sim` (or `python -m pandemic_simulation`), with
+  `run`, `list`, `animate` and `benchmark` commands. The `simulator` and
+  `scenario` top-level packages, which shadowed generic names in every
+  installation, are gone.
+- Options have readable names; the 0.x spellings remain as aliases:
+
+  | 0.x | 1.0 |
+  |---|---|
+  | `python -m scenario.run --sce 2 --extra 7 1 2` | `pandemic-sim run -s 2 -p 7 1 2` |
+  | `python -m simulator.run` | `pandemic-sim run` (scenario 0 by default) |
+  | `--nind`, `--nday`, `--nrun`, `--ncpu` | `--individuals`, `--days`, `--runs`, `--workers` |
+  | `--death-bounds` | `--outcome-days` |
+  | `--show-plot` | `--show` |
+  | `--draw exa pop summ R0 R0d metasimu` | same names, or `examples population summary r-sliding r-daily variants` |
+
+  Abbreviated options (`--imm` for `--immunity-bounds`) are no longer
+  accepted: they break whenever a new option shares their prefix.
+- Explicit options now override scenario settings instead of being silently
+  overwritten. Scenarios 7 and 8 set contact rates themselves and warn that
+  rate options are ignored.
+- Scenario parameters are checked by name, type and count, and
+  `pandemic-sim list` documents them.
+- Charts are written to `./output` (`--output-dir`) with stable names
+  (`<scenario>-<chart>.png`) instead of timestamped files in
+  `images/output`. `run --save results.npz` stores every daily series.
+- The "examples" chart shows runs spread across the range of death tolls
+  instead of k-means cluster centres.
+- `animate` renders a real run on the town map; 0.x animated a hard-coded
+  ten-person example.
+- The environment cache (`env_models/`) is gone: building a town is now
+  faster than loading it was. The old cache also ignored the seed.
+
+### Performance
+
+35,000 individuals, 180 days, one core: town built in 1.5 s instead of
+12.6 s, a lockdown run in 0.3 s instead of 6.1 s, an unmitigated epidemic in
+0.9 s. Runtime dependencies drop from nine to two (numpy, matplotlib);
+Ray is replaced by the standard library's process pool.
+
+### Quality
+
+- 248 tests, 99% branch coverage, enforced at 95% in CI, including
+  statistical validation of the model against analytic expectations
+  (`tests/test_validation.py`) and property-based tests of the array
+  helpers.
+- `mypy --strict`, ruff lint and format, pre-commit hooks.
+- CI on Linux (Python 3.11–3.13), macOS and Windows; the built wheel is
+  installed and exercised outside the source tree; tagged releases publish
+  to PyPI through trusted publishing.
+
 ## 0.3.0 — Modernisation
 
 The project had not been touched since 2021 and no longer ran on a current
