@@ -31,11 +31,11 @@ dependencies = [
 dev = [
     "build>=1.2",
     "hypothesis>=6.100",
-    "mypy>=1.10",
+    "mypy==2.4.1",  # linters are pinned: a new rule must not break CI unannounced (Dependabot bumps them)
     "pre-commit>=3.7",
     "pytest>=8.0",
     "pytest-cov>=5.0",
-    "ruff>=0.6",
+    "ruff==0.17.6",
     "twine>=5.0",
 ]
 

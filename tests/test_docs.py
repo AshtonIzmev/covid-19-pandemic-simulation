@@ -19,7 +19,7 @@ def code_blocks(language: str) -> list[str]:
 def test_readme_python_example_runs(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     [example] = code_blocks("python")
-    exec(compile(example, "README.md", "exec"), {})
+    exec(compile(example, "README.md", "exec"), {"__name__": "__main__"})
     assert (tmp_path / "yoyo.npz").exists()
 
 

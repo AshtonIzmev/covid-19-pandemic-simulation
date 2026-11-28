@@ -90,7 +90,9 @@ def run_scenario(
     """Run ``n_runs`` independent simulations of a scenario.
 
     Returns an :class:`EnsembleResult`, or a :class:`SweepResult` for scenarios
-    that sweep over variants.
+    that sweep over variants. With ``workers != 1``, scripts must call this
+    under ``if __name__ == "__main__":``, as for any process pool on platforms
+    that start workers by re-importing the main module (macOS, Windows).
     """
     if n_runs < 1:
         raise ValueError(f"n_runs must be >= 1, got {n_runs}")

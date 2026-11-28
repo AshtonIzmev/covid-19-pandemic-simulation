@@ -122,14 +122,17 @@ pandemic-sim run -s 10 -p -1 M false --individuals 5000 --days 200 --runs 10 --v
 ```python
 from pandemic_simulation import get_scenario, run_scenario
 
-scenario = get_scenario(2)  # yo-yo lockdown
-config = scenario.configure({"population.n_individuals": 10_000, "rates.house": 0.3})
-params = scenario.parse_parameters(["7", "1", "2"])
+# Required with workers != 1: macOS and Windows start worker processes by
+# re-importing this script.
+if __name__ == "__main__":
+    scenario = get_scenario(2)  # yo-yo lockdown
+    config = scenario.configure({"population.n_individuals": 10_000, "rates.house": 0.3})
+    params = scenario.parse_parameters(["7", "1", "2"])
 
-result = run_scenario(scenario, config, params, n_runs=20, seed=1, workers=-1)
-result.mean("hospitalized")  # daily mean over runs
-result.final("dead")  # death toll of each run
-result.save("yoyo.npz")
+    result = run_scenario(scenario, config, params, n_runs=20, seed=1, workers=-1)
+    result.mean("hospitalized")  # daily mean over runs
+    result.final("dead")  # death toll of each run
+    result.save("yoyo.npz")
 ```
 
 Custom interventions subclass `Policy` and act on the simulation through
