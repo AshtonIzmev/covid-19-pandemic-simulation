@@ -92,6 +92,19 @@ class TestTransport:
         rates = dataclasses.replace(NO_CONTACT, transport=1.0)
         assert dynamics.propagate_in_transport(pop, state, rates, np.ones(21, dtype=bool), rng) == 5
 
+    def test_the_cap_applies_to_fellow_commuters_actually_on_board(self, rng):
+        # Regression: the cap used to be applied before dropping contacts who stayed home,
+        # which divided transmission by about ten under lockdown.
+        pop = make_population(
+            [1] * 21, workplace_of=list(range(21)), transport={0: list(range(1, 21))}, transport_contact_cap=5
+        )
+        state = make_state(pop, [I] + [H] * 20)
+        commuting = np.zeros(21, dtype=bool)
+        commuting[[0, 16, 17, 18, 19, 20]] = True
+        rates = dataclasses.replace(NO_CONTACT, transport=1.0)
+        assert dynamics.propagate_in_transport(pop, state, rates, commuting, rng) == 5
+        assert (state.status[16:] == Status.INFECTED).all()
+
     def test_infectors_who_stay_home_infect_nobody_on_the_bus(self, rng):
         pop = make_population([1, 1], workplace_of=[0, 1], transport={0: [1]})
         state = make_state(pop, [I, H])
@@ -197,6 +210,26 @@ class TestProgression:
         disease = dataclasses.replace(DISEASE, mortality_multiplier=5.0)
         dynamics.progress_disease(pop, state, disease, available_beds=1e9, rng=rng)
         assert np.mean(state.status == Status.DEAD) == pytest.approx(0.5, abs=0.03)
+
+    def test_incubation_counts_from_the_day_of_infection(self, rng):
+        pop = make_population([1])
+        state = make_state(pop, [I])
+        state.days_to_contagious[:] = 2
+        contagious = []
+        for _ in range(3):
+            contagious.append(bool(state.contagious()[0]))
+            dynamics.progress_disease(pop, state, DISEASE, available_beds=10, rng=rng)
+        assert contagious == [False, False, True]
+
+    def test_recovery_grants_the_full_immunity_duration(self, rng):
+        # Regression: recoveries were decremented the day they happened, so one day of
+        # immunity meant none at all.
+        pop = make_population([1], mortality=0.0, hospitalization=0.0, symptom=0.0)
+        state = make_state(pop, [I], outcome_in=1, immunity=1)
+        dynamics.progress_disease(pop, state, DISEASE, available_beds=10, rng=rng)
+        assert state.status.tolist() == [M]
+        dynamics.progress_disease(pop, state, DISEASE, available_beds=10, rng=rng)
+        assert state.status.tolist() == [H]
 
     def test_waning_immunity_restores_susceptibility_and_the_disease_clocks(self, rng):
         pop = make_population([2])

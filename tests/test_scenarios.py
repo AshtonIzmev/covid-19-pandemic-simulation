@@ -74,6 +74,12 @@ def test_user_settings_override_scenario_settings():
     assert scenario.configure({"rates.work": 0.3}).rates.work == 0.3
 
 
+def test_a_scenario_seed_larger_than_the_town_is_explained():
+    with pytest.raises(ConfigError, match=r"scenario 1 .* starts with 50 infections, more than the 30 individuals"):
+        get_scenario(1).configure({"population.n_individuals": 30})
+    assert get_scenario(1).configure({"population.n_individuals": 30, "initial_infections": 3}).initial_infections == 3
+
+
 def test_rate_controlling_scenarios_are_flagged():
     assert {s.id for s in SCENARIOS.values() if s.controls_rates} == {7, 8}
 
@@ -83,6 +89,7 @@ class TestVariants:
         assert variant_factors("C", 0, 4, False) == (0.25, 1.0, 1.0, 1.0)
         assert variant_factors("I", 2, 4, False) == (1.0, 2.0, 1.0, 1.0)
         assert variant_factors("MH", 4, 4, False) == (1.0, 1.0, 1.75, 0.25)
+        assert variant_factors("HM", 4, 4, False) == (1.0, 1.0, 0.25, 1.75)
 
     def test_genetic_cost_normalises_without_compounding(self):
         # Regression: factors used to be re-normalised cumulatively across the sweep.

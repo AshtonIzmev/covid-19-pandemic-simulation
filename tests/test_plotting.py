@@ -92,6 +92,11 @@ def test_sliding_reproduction_window(ensemble):
         pl.sliding_reproduction(ensemble, window=50)
 
 
+def test_sliding_chart_names_the_window_it_used(ensemble):
+    fig = pl.plot_r_sliding(ensemble, window=30)  # longer than the 20 simulated days
+    assert fig.axes[0].get_ylabel() == "20-day sliding reproduction number"
+
+
 def test_examples_grid_adapts_to_few_runs(ensemble, tmp_path):
     single = type(ensemble)(ensemble.scenario, {k: v[:1] for k, v in ensemble.series.items()}, {}, ensemble.metadata)
     fig = pl.plot_examples(single)

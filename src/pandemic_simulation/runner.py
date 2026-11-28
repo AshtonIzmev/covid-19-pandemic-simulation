@@ -94,6 +94,8 @@ def run_scenario(
     """
     if n_runs < 1:
         raise ValueError(f"n_runs must be >= 1, got {n_runs}")
+    if scenario.sweep is not None and n_variants < 1:
+        raise ValueError(f"n_variants must be >= 1, got {n_variants}")
     population = population or population_for(config, seed)
     seeds = run_seeds(seed, n_runs)
 

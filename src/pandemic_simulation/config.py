@@ -101,8 +101,10 @@ class DiseaseConfig:
             value = Bounds(*getattr(self, name))
             object.__setattr__(self, name, value)
             _check_bounds(name, value)
-        if self.immunity_days.low < 1:
-            raise ConfigError("immunity_days must last at least one day")
+        # A clock of 0 days would have run out before it is first checked.
+        for name in ("hospitalization_days", "outcome_days", "immunity_days"):
+            if getattr(self, name).low < 1:
+                raise ConfigError(f"{name} must last at least one day, got {tuple(getattr(self, name))!r}")
         _check_positive("mortality_multiplier", self.mortality_multiplier)
         _check_positive("hospitalization_multiplier", self.hospitalization_multiplier)
 
@@ -130,9 +132,10 @@ class ContactRates:
         """A unitless score that grows as contacts are restricted.
 
         Kept from the original model so that published lockdown curves can be
-        compared; only differences between two values are meaningful.
+        compared; only differences between two values are meaningful. It is
+        infinite when no contact is possible at all.
         """
-        return 1.0 / (
+        openness = (
             math.log1p(self.house)
             + math.log1p(self.transport)
             + math.log1p(self.work)
@@ -140,6 +143,7 @@ class ContactRates:
             + math.log(2.0 - self.store_preference)
             + math.log(2.0 - self.remote_work)
         )
+        return math.inf if openness == 0 else 1.0 / openness
 
     def soften(self) -> ContactRates:
         """One step of lockdown loosening: fewer people stay home, contacts get riskier."""

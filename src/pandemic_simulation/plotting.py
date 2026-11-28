@@ -156,10 +156,9 @@ def plot_r_daily(result: EnsembleResult) -> Figure:
 
 def plot_r_sliding(result: EnsembleResult, window: int = 14) -> Figure:
     fig, axes = _figure()
-    values = sliding_reproduction(result, min(window, result.n_days))
-    _reproduction_axes(
-        axes[0, 0], values, f"{window}-day sliding reproduction number", offset=min(window, result.n_days) - 1
-    )
+    window = min(window, result.n_days)
+    values = sliding_reproduction(result, window)
+    _reproduction_axes(axes[0, 0], values, f"{window}-day sliding reproduction number", offset=window - 1)
     return fig
 
 

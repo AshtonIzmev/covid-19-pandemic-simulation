@@ -97,7 +97,7 @@ class EpidemicState:
         return result
 
     def contagious(self) -> BoolArray:
-        result: BoolArray = (self.status == Status.INFECTED) & (self.days_to_contagious < 0)
+        result: BoolArray = (self.status == Status.INFECTED) & (self.days_to_contagious <= 0)
         return result
 
     def count(self, status: Status) -> int:

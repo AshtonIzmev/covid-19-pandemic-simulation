@@ -43,7 +43,7 @@ class Combined(Policy):
 
 @dataclass(eq=False)
 class LoosenAfterQuietPeriod(Policy):
-    """Loosen the lockdown one step every time no case is detected for ``quiet_days`` days."""
+    """Loosen the lockdown one step every time more than ``quiet_days`` days pass without a new case."""
 
     quiet_days: float
     _quiet: int = field(default=0, init=False)
@@ -57,7 +57,8 @@ class LoosenAfterQuietPeriod(Policy):
 
 @dataclass(eq=False)
 class YoyoLockdown(Policy):
-    """Loosen after a quiet period, tighten again when daily cases threaten hospital capacity.
+    """Loosen after more than ``quiet_days`` days without a case, tighten again when daily
+    cases threaten hospital capacity.
 
     At most one change per ``min_days_between_changes``; tightening stops once
     the lockdown strength reaches ``max_strength``.
@@ -226,7 +227,8 @@ class ElderlyFirstVaccination(Policy):
             return 0
         n = int(ctx.population.n_individuals * self.daily_rate * (1 - ctx.day / self.campaign_days))
         healthy = np.flatnonzero(ctx.state.status == Status.HEALTHY)
-        if n <= 0 or healthy.size <= n:
+        n = min(n, healthy.size)
+        if n <= 0:
             return 0
         oldest_first = healthy[np.argsort(-ctx.population.age[healthy], kind="stable")]
         ctx.state.status[oldest_first[:n]] = Status.IMMUNE

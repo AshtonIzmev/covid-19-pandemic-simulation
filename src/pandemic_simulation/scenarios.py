@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pandemic_simulation import policies
-from pandemic_simulation.config import Bounds, ConfigError, SimulationConfig, with_overrides
+from pandemic_simulation.config import Bounds, ConfigError, PopulationConfig, SimulationConfig, with_overrides
 from pandemic_simulation.engine import Policy
 
 
@@ -78,7 +78,15 @@ class Scenario:
 
     def configure(self, overrides: Mapping[str, Any] | None = None) -> SimulationConfig:
         """Library defaults, then the scenario's settings, then ``overrides``."""
-        config: SimulationConfig = with_overrides(SimulationConfig(), {**self.settings, **(overrides or {})})
+        overrides = dict(overrides or {})
+        seeded = self.settings.get("initial_infections")
+        n = overrides.get("population.n_individuals", PopulationConfig().n_individuals)
+        if seeded is not None and "initial_infections" not in overrides and seeded > n:
+            raise ConfigError(
+                f"scenario {self.id} ({self.name}) starts with {seeded} infections, more than the {n} "
+                "individuals: set initial_infections (--initial-infections) or a larger population"
+            )
+        config: SimulationConfig = with_overrides(SimulationConfig(), {**self.settings, **overrides})
         return config
 
 
@@ -100,7 +108,7 @@ STRICT_LOCKDOWN = {**_rates(0.98, 0.95, 0.5, 0.01, 0.001, 0.01), "initial_infect
 
 VARIANT_KINDS = ("C", "I", "M", "H", "MH", "HM")
 #: Position, in the tuple returned by :func:`variant_factors`, of the factor each kind studies.
-_SWEPT_FACTOR = {"C": 0, "I": 1, "M": 2, "H": 3, "MH": 2, "HM": 2}
+_SWEPT_FACTOR = {"C": 0, "I": 1, "M": 2, "H": 3, "MH": 2, "HM": 3}
 
 
 def variant_factors(
@@ -109,7 +117,8 @@ def variant_factors(
     """``(contagiousness, immune_escape, mortality, hospitalization)`` multipliers of one variant.
 
     The studied factor sweeps ``[0.25, 1.75)`` (immune escape: ``[1, 3)``) while the
-    others stay at 1. ``MH``/``HM`` trade mortality against hospitalisation.
+    others stay at 1. ``MH`` raises mortality while lowering hospitalisation,
+    ``HM`` does the opposite.
     Under ``restrict_genetic_cost`` the four factors are normalised to sum to 1.
     """
     if kind not in VARIANT_KINDS:
@@ -124,9 +133,12 @@ def variant_factors(
         mortality = 0.25 + 1.5 * step
     elif kind == "H":
         hospital = 0.25 + 1.5 * step
-    else:
+    elif kind == "MH":
         mortality = 0.25 + 1.5 * step
         hospital = 1.75 - 1.5 * step
+    else:  # "HM"
+        hospital = 0.25 + 1.5 * step
+        mortality = 1.75 - 1.5 * step
     if restrict_genetic_cost:
         total = contagion + escape + mortality + hospital
         contagion, escape, mortality, hospital = (

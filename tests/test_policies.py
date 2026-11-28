@@ -178,6 +178,12 @@ class TestVaccination:
         assert vaccinated.size == 10
         assert (pop.age[vaccinated] == 89).all()
 
+    def test_the_last_healthy_people_are_vaccinated_when_fewer_than_the_quota(self):
+        pop = make_population([1] * 1000)
+        ctx = context(pop, [H] * 5 + [M] * 995)
+        policies.ElderlyFirstVaccination(daily_rate=0.01).before_day(ctx)
+        assert (ctx.state.status == Status.IMMUNE).all()
+
     def test_the_campaign_winds_down(self):
         pop = make_population([1] * 1000)
         policy = policies.ElderlyFirstVaccination(daily_rate=0.01, campaign_days=100)

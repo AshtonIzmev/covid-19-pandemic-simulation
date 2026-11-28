@@ -79,13 +79,15 @@ def propagate_in_transport(
     commuting: BoolArray,
     rng: np.random.Generator,
 ) -> int:
-    """Each contagious commuter meets up to ``transport_contact_cap`` of their usual fellow commuters."""
+    """Each contagious commuter meets up to ``transport_contact_cap`` of their usual
+    fellow commuters, among those who commute today."""
     infectors = np.flatnonzero(state.contagious() & commuting)
     sources, targets = _contacts_in_groups(
         infectors, infectors, population.transport_indptr, population.transport_contacts
     )
+    on_board = commuting[targets]
+    sources, targets = sources[on_board], targets[on_board]
     met = _rank_within_groups(sources, rng.random(sources.size)) < population.config.transport_contact_cap
-    met &= commuting[targets]
     sources, targets = sources[met], targets[met]
     return apply_exposures(state, targets, rates.transport * state.behavior[sources], rng)
 
@@ -149,7 +151,11 @@ def progress_disease(
 ) -> None:
     """Advance every disease clock by one day and apply the transitions that fall due.
 
-    In order:
+    A clock set to ``d`` days runs out at the end of the ``d``-th day it runs,
+    so every delay counts from the day of infection ``t``: with an incubation
+    of ``d`` days an individual is contagious from day ``t + d``, and with a
+    hospitalisation (or outcome) delay of ``d`` days the change shows from day
+    ``t + d``. In order:
 
     1. infected individuals whose hospitalisation day has come may be
        hospitalised; their infected household members then isolate;
@@ -160,6 +166,8 @@ def progress_disease(
     4. immunity wanes, and individuals who lose it become susceptible again.
     """
     status = state.status
+    # Recoveries of today start their immunity tomorrow: select who wanes first.
+    immune = np.flatnonzero(status == Status.IMMUNE)
     icu_pressure = max(1.0, float(np.count_nonzero(status == Status.HOSPITALIZED)) / available_beds)
 
     carriers = state.has(*CARRIER_STATUSES)
@@ -185,7 +193,6 @@ def progress_disease(
     status[deciding[dies]] = Status.DEAD
     status[deciding[~dies]] = Status.IMMUNE
 
-    immune = np.flatnonzero(status == Status.IMMUNE)
     state.days_of_immunity[immune] -= 1
     waned = immune[state.days_of_immunity[immune] <= 0]
     status[waned] = Status.HEALTHY

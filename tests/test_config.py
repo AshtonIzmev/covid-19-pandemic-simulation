@@ -27,6 +27,8 @@ class TestValidation:
             (lambda: DiseaseConfig(outcome_days=(10, 5)), "outcome_days"),
             (lambda: DiseaseConfig(contagion_days=(-1, 5)), "contagion_days"),
             (lambda: DiseaseConfig(immunity_days=(0, 5)), "immunity_days"),
+            (lambda: DiseaseConfig(outcome_days=(0.5, 3)), "outcome_days"),
+            (lambda: DiseaseConfig(hospitalization_days=(0, 3)), "hospitalization_days"),
             (lambda: DiseaseConfig(mortality_multiplier=0), "mortality_multiplier"),
             (lambda: SimulationConfig(n_days=0), "n_days"),
             (lambda: SimulationConfig(initial_infections=5000), "initial_infections"),
@@ -60,6 +62,10 @@ class TestContactRates:
     def test_softening_lowers_the_lockdown_strength(self):
         rates = ContactRates()
         assert rates.soften().lockdown_strength < rates.lockdown_strength < rates.tighten().lockdown_strength
+
+    def test_lockdown_strength_is_infinite_when_no_contact_is_possible(self):
+        closed = ContactRates(remote_work=1.0, store_preference=1.0, house=0.0, work=0.0, store=0.0, transport=0.0)
+        assert closed.lockdown_strength == math.inf
 
     def test_interpolate_hits_both_ends_and_the_middle(self):
         a = ContactRates(house=0.2, work=0.0)

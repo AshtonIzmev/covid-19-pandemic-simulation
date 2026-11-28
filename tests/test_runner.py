@@ -83,6 +83,11 @@ def test_at_least_one_run_is_required():
         run(0, n_runs=0)
 
 
+def test_a_sweep_needs_at_least_one_variant():
+    with pytest.raises(ValueError, match="n_variants"):
+        run(10, ["-1", "C", "false"], n_variants=0)
+
+
 @pytest.mark.parametrize(
     ("requested", "cpus", "expected"), [(1, 8, 1), (4, 8, 4), (64, 8, 8), (0, 8, 1), (-2, 8, 6), (-9, 8, 1)]
 )
